@@ -1,4 +1,5 @@
 using Dabom.Library;
+using Dabom.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -11,6 +12,7 @@ namespace Dabom.Metadata;
 
 public sealed class TmdbMetadataProvider : IMetadataProvider
 {
+    internal ActivityLog? Log { get; init; }
     private static readonly Uri ApiRoot =
         new("https://api.themoviedb.org/3/");
     private static readonly JsonSerializerOptions JsonOptions =
@@ -633,6 +635,26 @@ public sealed class TmdbMetadataProvider : IMetadataProvider
         string relative,
         CancellationToken cancellationToken)
     {
+        var providerId = relative.Split('?')[0].Split('/')
+            .FirstOrDefault(part => part.Length > 0 && part.All(char.IsAsciiDigit));
+        using var operation = Log?.Begin(LogAction.MetadataHttp,
+            provider: LogProvider.Tmdb, providerId: providerId);
+        try
+        {
+            var result = await SendJsonCoreAsync<T>(relative, cancellationToken, operation);
+            operation?.Complete();
+            return result;
+        }
+        catch (Exception error)
+        {
+            operation?.Fail(error);
+            throw;
+        }
+    }
+
+    private async Task<T> SendJsonCoreAsync<T>(
+        string relative, CancellationToken cancellationToken, ActivityLog.Operation? operation)
+    {
         using var request = CreateRequest(relative);
         HttpResponseMessage response;
         try
@@ -652,6 +674,7 @@ public sealed class TmdbMetadataProvider : IMetadataProvider
 
         using (response)
         {
+            if (operation is not null) operation.HttpStatus = (int)response.StatusCode;
             if (response.StatusCode is HttpStatusCode.Unauthorized
                 or HttpStatusCode.Forbidden)
             {

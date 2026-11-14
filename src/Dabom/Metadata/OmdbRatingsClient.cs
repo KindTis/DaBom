@@ -1,3 +1,4 @@
+using Dabom.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -13,6 +14,7 @@ internal sealed class OmdbRatingsClient
         new(JsonSerializerDefaults.Web);
     private readonly HttpClient _client;
     private readonly Func<string?> _getApiKey;
+    internal ActivityLog? Log { get; init; }
 
     internal OmdbRatingsClient(HttpClient client, Func<string?> getApiKey)
     {
@@ -41,6 +43,33 @@ internal sealed class OmdbRatingsClient
         string imdbId,
         CancellationToken cancellationToken)
     {
+        using var operation = Log?.Begin(LogAction.RatingsHttp,
+            provider: LogProvider.Omdb, imdbId: imdbId);
+        try
+        {
+            var result = await FetchCoreAsync(apiKey, imdbId, cancellationToken, operation);
+            if (operation is not null)
+            {
+                operation.RatingsFailure = result.Failure;
+                operation.ImdbRating = result.ImdbRating;
+                operation.RottenTomatoesRating = result.RottenTomatoesRating;
+            }
+            operation?.Complete(!result.Fetched ? LogOutcome.Failed
+                : result.ImdbRating is null && result.RottenTomatoesRating is null
+                    ? LogOutcome.NoRatings : LogOutcome.Success);
+            return result;
+        }
+        catch (Exception error)
+        {
+            operation?.Fail(error);
+            throw;
+        }
+    }
+
+    private async Task<RatingsLookupResult> FetchCoreAsync(
+        string apiKey, string imdbId, CancellationToken cancellationToken,
+        ActivityLog.Operation? operation)
+    {
         if (!IsValidImdbId(imdbId))
         {
             return Failed(RatingsFailureKind.InvalidResponse);
@@ -68,6 +97,7 @@ internal sealed class OmdbRatingsClient
 
         using (response)
         {
+            if (operation is not null) operation.HttpStatus = (int)response.StatusCode;
             var authenticationResponse = response.StatusCode is
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
             if (response.StatusCode == HttpStatusCode.TooManyRequests)

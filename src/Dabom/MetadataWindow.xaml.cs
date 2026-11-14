@@ -33,6 +33,9 @@ public partial class MetadataWindow : Window
     private async void OnSearchClick(object sender, RoutedEventArgs e) =>
         await RunSearchAsync();
 
+    private async void OnRefreshRatings(object sender, RoutedEventArgs e) =>
+        await ((MetadataEditorViewModel)DataContext).RefreshRatingsAsync();
+
     private void OnClearSearch(object sender, RoutedEventArgs e) => ClearSearch();
 
     private void ClearSearch()

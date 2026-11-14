@@ -1,4 +1,5 @@
 using Dabom.Library;
+using Dabom.Diagnostics;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
@@ -199,6 +200,18 @@ public sealed class MetadataEnrichmentService
         }
     }
 
+    public async Task<RatingsLookupResult> GetManualRatingsAsync(
+        string imdbId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var budget = new CancellationTokenSource(_itemBudget);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, budget.Token);
+        return await LookupRatingsAsync(imdbId, new RatingsRunState(_ratingsClient),
+            linked.Token, cancellationToken)
+            ?? new(imdbId, null, null, false, RatingsFailureKind.MissingKey);
+    }
+
     public Task<IReadOnlyList<TvSeasonCandidate>> GetManualTvSeasonsAsync(
         MetadataCandidate series,
         CancellationToken cancellationToken) =>
@@ -257,6 +270,9 @@ public sealed class MetadataEnrichmentService
                     CancellationToken = cancellationToken
                 },
                 async (path, token) =>
+                {
+                using var operation = _store.Log?.Begin(LogAction.MetadataDetails, path, LogProvider.Tmdb);
+                try
                 {
                 var current = records[path];
                 var requireSuccess = requiredSuccessPaths?.Contains(path) == true;
@@ -435,6 +451,18 @@ public sealed class MetadataEnrichmentService
                     {
                         await commitAsync(path, updated, createdPoster, token);
                         commitSucceeded = true;
+                        if (operation is not null)
+                        {
+                            operation.ImdbId = updated.ImdbId;
+                            operation.ProviderId = updated.ProviderReferences.FirstOrDefault(
+                                reference => reference.ProviderKey == "tmdb")?.ResourceId;
+                        }
+                        operation?.Complete(updated.MetadataStatus switch
+                        {
+                            MetadataStatus.Matched => LogOutcome.Success,
+                            MetadataStatus.NotFound => LogOutcome.NotFound,
+                            _ => LogOutcome.Failed
+                        });
                         switch (updated.MetadataStatus)
                         {
                             case MetadataStatus.Matched:
@@ -448,13 +476,15 @@ public sealed class MetadataEnrichmentService
                                 break;
                         }
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException error)
                         when (token.IsCancellationRequested)
                     {
+                        operation?.Fail(error);
                         throw;
                     }
-                    catch
+                    catch (Exception error)
                     {
+                        operation?.Fail(error);
                         failed++;
                     }
 
@@ -473,6 +503,12 @@ public sealed class MetadataEnrichmentService
                 finally
                 {
                     commitGate.Release();
+                }
+                }
+                catch (Exception error)
+                {
+                    operation?.Fail(error);
+                    throw;
                 }
                 });
         }
@@ -654,6 +690,33 @@ public sealed class MetadataEnrichmentService
         string? imdbId,
         RatingsRunState state,
         CancellationToken linkedToken,
+        CancellationToken cancellationToken)
+    {
+        using var operation = _store.Log?.Begin(LogAction.RatingsLookup,
+            provider: LogProvider.Omdb, imdbId: imdbId);
+        try
+        {
+            var result = await LookupRatingsCoreAsync(imdbId, state, linkedToken, cancellationToken);
+            if (operation is not null)
+            {
+                operation.RatingsFailure = result?.Failure;
+                operation.ImdbRating = result?.ImdbRating;
+                operation.RottenTomatoesRating = result?.RottenTomatoesRating;
+            }
+            operation?.Complete(result?.Fetched is not true ? LogOutcome.Failed
+                : result.ImdbRating is null && result.RottenTomatoesRating is null
+                    ? LogOutcome.NoRatings : LogOutcome.Success);
+            return result;
+        }
+        catch (Exception error)
+        {
+            operation?.Fail(error);
+            throw;
+        }
+    }
+
+    private async Task<RatingsLookupResult?> LookupRatingsCoreAsync(
+        string? imdbId, RatingsRunState state, CancellationToken linkedToken,
         CancellationToken cancellationToken)
     {
         if (_ratingsClient is null)

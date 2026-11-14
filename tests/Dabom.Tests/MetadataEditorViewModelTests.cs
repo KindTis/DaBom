@@ -9,6 +9,214 @@ namespace Dabom.Tests;
 [TestClass]
 public sealed class MetadataEditorViewModelTests
 {
+    [DataTestMethod]
+    [DataRow(true, 8.7, 83, "8.7 / 10", "83%")]
+    [DataRow(true, 0.0, null, "0.0 / 10", "—")]
+    [DataRow(true, null, 0, "—", "0%")]
+    [DataRow(true, null, null, "—", "—")]
+    [DataRow(false, null, null, "—", "—")]
+    public void RatingsPreview_FormatsScoresWithoutRoutineMessages(
+        bool fetched, double? imdb, int? rotten, string imdbText,
+        string rottenText)
+    {
+        var editor = new MetadataEditorViewModel(
+            @"D:\Movie.mkv",
+            new VideoRecord
+            {
+                ImdbId = "tt35538033",
+                ImdbRating = imdb,
+                RottenTomatoesRating = rotten,
+                RatingsFetched = fetched
+            },
+            null,
+            (_, _) => Task.FromResult<string?>(null));
+
+        Assert.AreEqual(imdbText, editor.ImdbRatingText);
+        Assert.AreEqual(rottenText, editor.RottenTomatoesRatingText);
+        Assert.IsNull(editor.RatingsErrorText);
+    }
+
+    [TestMethod]
+    public async Task RatingsPreview_OnlineReselectionUpdatesDraftBeforeSaving()
+    {
+        var candidate = new MetadataCandidate("test", "movie", "1", MediaType.Movie);
+        var details = new TaskCompletionSource<MetadataDetails>();
+        VideoRecord? saved = null;
+        var original = new VideoRecord
+        {
+            ImdbId = "tt111", ImdbRating = 7.5,
+            RottenTomatoesRating = 70, RatingsFetched = true
+        };
+        var editor = new MetadataEditorViewModel(
+            @"D:\Movie.mkv", original, null,
+            (draft, _) =>
+            {
+                saved = draft.BuildRecord(null);
+                return Task.FromResult<string?>(null);
+            },
+            (_, _) => Task.FromResult<IReadOnlyList<MetadataCandidate>>([candidate]),
+            (_, _) => details.Task,
+            getRatings: (_, _) => Task.FromResult(new RatingsLookupResult("tt111", 9.9, 99, true)));
+        var changed = new List<string?>();
+        editor.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        Assert.IsTrue(await editor.RefreshRatingsAsync());
+        Assert.IsTrue(await editor.SearchAsync());
+        var selecting = editor.SelectCandidateAsync(editor.SearchCandidates.Single());
+        Assert.IsTrue(editor.IsLookupInProgress);
+        details.SetResult(MovieDetails("같은 작품", "1") with
+        {
+            ImdbId = "tt111", Ratings = new("tt111", 8.2, 91, true)
+        });
+        Assert.IsTrue(await selecting);
+
+        Assert.AreEqual("8.2 / 10", editor.ImdbRatingText);
+        Assert.AreEqual("91%", editor.RottenTomatoesRatingText);
+        Assert.IsNull(editor.RatingsErrorText);
+        Assert.IsTrue(changed.Contains(nameof(editor.ImdbRatingText)));
+        Assert.IsTrue(changed.Contains(nameof(editor.RottenTomatoesRatingText)));
+        Assert.IsTrue(changed.Contains(nameof(editor.RatingsErrorText)));
+        Assert.IsNull(saved);
+        Assert.AreEqual(7.5, original.ImdbRating);
+        Assert.IsTrue(await editor.SaveAsync());
+        Assert.AreEqual(8.2, saved!.ImdbRating);
+        Assert.AreEqual(91, saved.RottenTomatoesRating);
+        Assert.IsTrue(saved.RatingsFetched);
+    }
+
+    [DataTestMethod]
+    [DataRow(true, "7.5 / 10", "70%")]
+    [DataRow(false, "—", "—")]
+    public async Task RatingsPreview_FailureKeepsOnlySameWorkRatings(
+        bool sameWork, string imdbText, string rottenText)
+    {
+        var candidate = new MetadataCandidate("test", "movie", "2", MediaType.Movie);
+        var id = sameWork ? "tt111" : "tt222";
+        var editor = new MetadataEditorViewModel(
+            @"D:\Movie.mkv",
+            new VideoRecord
+            {
+                ImdbId = "tt111", ImdbRating = 7.5,
+                RottenTomatoesRating = 70, RatingsFetched = true
+            },
+            null, (_, _) => Task.FromResult<string?>(null),
+            getDetails: (_, _) => Task.FromResult(MovieDetails("작품", "2") with
+            {
+                ImdbId = id,
+                Ratings = new(id, null, null, false, RatingsFailureKind.Transient)
+            }));
+
+        Assert.IsTrue(await editor.SelectCandidateAsync(candidate));
+        Assert.AreEqual(imdbText, editor.ImdbRatingText);
+        Assert.AreEqual(rottenText, editor.RottenTomatoesRatingText);
+        StringAssert.Contains(editor.RatingsErrorText, "평점 조회 실패");
+        StringAssert.Contains(editor.RatingsErrorText, "연결 오류");
+        Assert.IsTrue(await editor.SaveAsync());
+    }
+
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RefreshRatingsAsync_PreservesMetadataEditsAndCommitsOnlyOnSave(bool saveFails)
+    {
+        var original = new VideoRecord
+        {
+            Title = "기존 제목", Director = "수정된 감독", Poster = "posters/user.png",
+            ImdbId = "tt111", ImdbRating = 7.5, RottenTomatoesRating = 70,
+            RatingsFetched = true, UserEditedFields = [MetadataField.Director]
+        };
+        var response = new TaskCompletionSource<RatingsLookupResult>();
+        VideoRecord? attempted = null;
+        var editor = new MetadataEditorViewModel(@"D:\Movie.mkv", original, null,
+            (draft, _) =>
+            {
+                attempted = draft.BuildRecord(original.Poster);
+                return Task.FromResult<string?>(saveFails ? "저장 실패" : null);
+            },
+            getRatings: (id, _) =>
+            {
+                Assert.AreEqual("tt111", id);
+                return response.Task;
+            });
+        editor.Title = "편집 중인 제목";
+
+        Assert.IsTrue(editor.CanRefreshRatings);
+        var refreshing = editor.RefreshRatingsAsync();
+        Assert.AreEqual("조회 중…", editor.RefreshRatingsButtonText);
+        Assert.IsFalse(editor.CanRefreshRatings);
+        Assert.IsFalse(await editor.RefreshRatingsAsync());
+        Assert.IsFalse(await editor.SaveAsync());
+        response.SetResult(new("tt111", 8.9, 93, true));
+        Assert.IsTrue(await refreshing);
+
+        Assert.AreEqual("편집 중인 제목", editor.Title);
+        Assert.AreEqual("수정된 감독", editor.Director);
+        Assert.AreEqual("8.9 / 10", editor.ImdbRatingText);
+        Assert.AreEqual("93%", editor.RottenTomatoesRatingText);
+        Assert.IsNull(editor.RatingsErrorText);
+        Assert.IsNull(attempted);
+        Assert.AreEqual(7.5, original.ImdbRating);
+        Assert.AreEqual(!saveFails, await editor.SaveAsync());
+        Assert.AreEqual(original.Poster, attempted!.Poster);
+        Assert.AreEqual(8.9, attempted.ImdbRating);
+        CollectionAssert.AreEquivalent(
+            new[] { MetadataField.Director, MetadataField.Title }, attempted.UserEditedFields.ToArray());
+        Assert.AreEqual(7.5, original.ImdbRating);
+        Assert.AreEqual("평점 다시 조회", editor.RefreshRatingsButtonText);
+    }
+
+    [TestMethod]
+    public async Task RefreshRatingsAsync_FailureCanBeRetriedWithoutLosingPreview()
+    {
+        var result = new RatingsLookupResult("tt111", null, null, false, RatingsFailureKind.RateLimited);
+        var editor = new MetadataEditorViewModel(@"D:\Movie.mkv",
+            new VideoRecord { ImdbId = "tt111", ImdbRating = 7.5, RatingsFetched = true }, null,
+            (_, _) => Task.FromResult<string?>(null), getRatings: (_, _) => Task.FromResult(result));
+        Assert.IsFalse(await editor.RefreshRatingsAsync());
+        Assert.AreEqual("7.5 / 10", editor.ImdbRatingText);
+        StringAssert.Contains(editor.RatingsErrorText, "요청 한도 초과");
+        result = new("tt111", 8.8, null, true);
+        Assert.IsTrue(await editor.RefreshRatingsAsync());
+        Assert.AreEqual("8.8 / 10", editor.ImdbRatingText);
+        Assert.IsNull(editor.RatingsErrorText);
+        result = new("tt111", null, null, false, RatingsFailureKind.Transient);
+        Assert.IsFalse(await editor.RefreshRatingsAsync());
+        Assert.AreEqual("8.8 / 10", editor.ImdbRatingText);
+    }
+
+    [TestMethod]
+    public async Task RefreshRatingsAsync_CancelledRequestLeavesDraftUnchanged()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var editor = new MetadataEditorViewModel(@"D:\Movie.mkv",
+            new VideoRecord { ImdbId = "tt111", ImdbRating = 7.5 }, null,
+            (_, _) => Task.FromResult<string?>(null),
+            getRatings: async (_, token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new("tt111", 9.0, null, true);
+            });
+        var refreshing = editor.RefreshRatingsAsync(cancellation.Token);
+        cancellation.Cancel();
+        Assert.IsFalse(await refreshing);
+        Assert.AreEqual("7.5 / 10", editor.ImdbRatingText);
+        Assert.IsNull(editor.RatingsErrorText);
+        Assert.IsTrue(editor.CanRefreshRatings);
+    }
+
+    [DataTestMethod]
+    [DataRow(null)]
+    [DataRow("invalid")]
+    public async Task RefreshRatingsAsync_WithoutImdbIdDoesNotRequestRatings(string? id)
+    {
+        var editor = new MetadataEditorViewModel(@"D:\Movie.mkv", new VideoRecord { ImdbId = id }, null,
+            (_, _) => Task.FromResult<string?>(null),
+            getRatings: (_, _) => throw new AssertFailedException("유효한 IMDb ID 없이 요청하면 안 됩니다."));
+        Assert.IsFalse(editor.CanRefreshRatings);
+        Assert.IsFalse(await editor.RefreshRatingsAsync());
+        Assert.IsNull(editor.RatingsErrorText);
+    }
+
     [TestMethod]
     public async Task SaveAsync_WhenCommitFails_KeepsDraftOpenForRetry()
     {
@@ -626,14 +834,14 @@ public sealed class MetadataEditorViewModelTests
     [DataTestMethod]
     [DataRow(
         RatingsFailureKind.Authentication,
-        ".env의 DABOM_OMDB_API_KEY를 확인하세요. TMDB 메타데이터는 저장할 수 있습니다.")]
+        "평점 조회 실패 · OMDb 인증 오류")]
     [DataRow(
         RatingsFailureKind.Configuration,
-        ".env의 DABOM_OMDB_API_KEY를 확인하세요. TMDB 메타데이터는 저장할 수 있습니다.")]
+        "평점 조회 실패 · OMDb 설정 읽기 오류")]
     [DataRow(
         RatingsFailureKind.RateLimited,
-        "OMDb 요청 제한으로 평점만 가져오지 못했습니다. 나중에 다시 시도하세요.")]
-    public async Task SelectCandidateAsync_RatingsWarningKeepsSaveEnabled(
+        "평점 조회 실패 · OMDb 요청 한도 초과")]
+    public async Task SelectCandidateAsync_RatingsErrorKeepsSaveEnabled(
         RatingsFailureKind failure,
         string expectedWarning)
     {
@@ -663,7 +871,8 @@ public sealed class MetadataEditorViewModelTests
                 }));
 
         Assert.IsTrue(await editor.SelectCandidateAsync(candidate));
-        Assert.AreEqual(expectedWarning, editor.ErrorMessage);
+        Assert.AreEqual(expectedWarning, editor.RatingsErrorText);
+        Assert.IsNull(editor.ErrorMessage);
         Assert.AreEqual("tt222", editor.BuildRecord(null).ImdbId);
         Assert.IsFalse(editor.BuildRecord(null).RatingsFetched);
         Assert.IsTrue(await editor.SaveAsync());
@@ -671,7 +880,7 @@ public sealed class MetadataEditorViewModelTests
     }
 
     [TestMethod]
-    public async Task SelectCandidateAsync_SilentRatingsFailuresKeepMetadataUsable()
+    public async Task SelectCandidateAsync_RatingsFailuresKeepMetadataUsable()
     {
         foreach (var failure in new[]
         {
@@ -697,6 +906,7 @@ public sealed class MetadataEditorViewModelTests
 
             Assert.IsTrue(await editor.SelectCandidateAsync(candidate));
             Assert.IsNull(editor.ErrorMessage);
+            Assert.IsNotNull(editor.RatingsErrorText);
             Assert.IsTrue(await editor.SaveAsync());
         }
     }

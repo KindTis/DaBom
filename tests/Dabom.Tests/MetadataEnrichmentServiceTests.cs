@@ -484,6 +484,52 @@ public sealed class MetadataEnrichmentServiceTests
     }
 
     [TestMethod]
+    public async Task GetManualRatingsAsync_RequeriesOmdbWithoutMetadataProviders()
+    {
+        var requests = 0;
+        using var ratingsHttp = new HttpClient(new ResponseHandler(request =>
+        {
+            Assert.AreEqual("www.omdbapi.com", request.RequestUri!.Host);
+            StringAssert.Contains(request.RequestUri.Query, "i=tt1234567");
+            requests++;
+            return Json("""
+                {"Response":"True","imdbID":"tt1234567","imdbRating":"8.7",
+                 "Ratings":[{"Source":"Rotten Tomatoes","Value":"83%"}]}
+                """);
+        }));
+        var service = new MetadataEnrichmentService(new MediaFilenameParser(), [],
+            new LibraryStore(_root.FullName), _imageClient,
+            new OmdbRatingsClient(ratingsHttp, () => "key"));
+
+        var first = await service.GetManualRatingsAsync("tt1234567", CancellationToken.None);
+        var second = await service.GetManualRatingsAsync("tt1234567", CancellationToken.None);
+        Assert.IsTrue(first.Fetched);
+        Assert.AreEqual(8.7, second.ImdbRating);
+        Assert.AreEqual(83, second.RottenTomatoesRating);
+        Assert.AreEqual(2, requests);
+    }
+
+    [TestMethod]
+    public async Task GetManualRatingsAsync_TimeoutIsRetryableAndCallerCanCancel()
+    {
+        using var ratingsHttp = new HttpClient(new AsyncResponseHandler(async (_, token) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return Json("{}");
+        }));
+        var service = new MetadataEnrichmentService(new MediaFilenameParser(), [],
+            new LibraryStore(_root.FullName), _imageClient, TimeSpan.FromMilliseconds(25),
+            () => DateTimeOffset.UtcNow, Task.Delay, new OmdbRatingsClient(ratingsHttp, () => "key"));
+        var timeout = await service.GetManualRatingsAsync("tt1234567", CancellationToken.None);
+        Assert.IsFalse(timeout.Fetched);
+        Assert.AreEqual(RatingsFailureKind.Transient, timeout.Failure);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsExceptionAsync<OperationCanceledException>(
+            () => service.GetManualRatingsAsync("tt1234567", cancellation.Token));
+    }
+
+    [TestMethod]
     public async Task GetManualDetailsAsync_AddsRatingsAfterCompleteMetadata()
     {
         using var ratingsHttp = new HttpClient(new ResponseHandler(_ => Json("""

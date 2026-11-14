@@ -2979,6 +2979,65 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
+    public void CreateMetadataEditor_RatingsRefreshPreservesMetadataAndSavesNewScores()
+    {
+        RunOnDispatcher(async () =>
+        {
+            var root = Directory.CreateTempSubdirectory("dabom-ratings-refresh-");
+            try
+            {
+                var path = Path.Combine(root.FullName, "Movie.mkv");
+                var data = CachedData(root.FullName, path);
+                data.VideosByPath[path] = data.VideosByPath[path] with
+                {
+                    Title = "보존할 제목", Director = "수정된 감독",
+                    MetadataStatus = MetadataStatus.Matched, ImdbId = "tt1234567",
+                    ImdbRating = 7.5, RatingsFetched = true,
+                    UserEditedFields = [MetadataField.Director]
+                };
+                var provider = new TestProvider(
+                    (_, _) => throw new AssertFailedException("평점 갱신이 메타 검색을 호출했습니다."),
+                    (_, _) => throw new AssertFailedException("평점 갱신이 메타 상세를 호출했습니다."));
+                using var http = new HttpClient(new ResponseHandler(request =>
+                {
+                    Assert.AreEqual("www.omdbapi.com", request.RequestUri!.Host);
+                    StringAssert.Contains(request.RequestUri.Query, "i=tt1234567");
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                            {"Response":"True","imdbID":"tt1234567","imdbRating":"8.7",
+                             "Ratings":[{"Source":"Rotten Tomatoes","Value":"83%"}]}
+                            """)
+                    };
+                }));
+                var store = new LibraryStore(root.FullName);
+                var service = new MetadataEnrichmentService(new MediaFilenameParser(),
+                    [provider], store, http, new OmdbRatingsClient(http, () => "key"));
+                var vm = new MainViewModel(store, new StubScanner(path), service, data);
+                await vm.ScanAsync();
+                vm.SelectedVideo = vm.Videos.Single();
+                var editor = vm.CreateMetadataEditor();
+                Assert.IsNotNull(editor);
+                editor.Title = "편집 중인 제목";
+
+                Assert.IsTrue(editor.CanRefreshRatings);
+                Assert.IsTrue(await editor.RefreshRatingsAsync());
+                Assert.AreEqual("편집 중인 제목", editor.Title);
+                Assert.AreEqual("수정된 감독", editor.Director);
+                Assert.AreEqual(7.5, vm.SelectedVideo.Record.ImdbRating);
+                Assert.IsTrue(await editor.SaveAsync());
+                var saved = (await store.LoadAsync(CancellationToken.None)).VideosByPath[path];
+                Assert.AreEqual("편집 중인 제목", saved.Title);
+                Assert.AreEqual(8.7, saved.ImdbRating);
+                Assert.AreEqual(83, saved.RottenTomatoesRating);
+                Assert.IsTrue(saved.UserEditedFields.Contains(MetadataField.Director));
+                Assert.AreEqual(8.7, vm.SelectedVideo.Record.ImdbRating);
+            }
+            finally { root.Delete(true); }
+        });
+    }
+
+    [TestMethod]
     public async Task CreateMetadataEditor_InjectsManualLookupCallbacks()
     {
         var root = Directory.CreateTempSubdirectory("dabom-manual-callbacks-");

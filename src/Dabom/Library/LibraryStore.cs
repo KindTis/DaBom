@@ -1,3 +1,4 @@
+using Dabom.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -31,7 +32,8 @@ public sealed class LibraryStore
         string rootPath,
         Func<string, string, CancellationToken, Task>? commit = null,
         Action<string>? deletePoster = null,
-        Func<string, CancellationToken, Task<string?>>? getPosterExtension = null)
+        Func<string, CancellationToken, Task<string?>>? getPosterExtension = null,
+        ActivityLog? log = null)
     {
         RootPath = Path.GetFullPath(rootPath);
         JsonPath = Path.Combine(RootPath, "library.json");
@@ -40,15 +42,35 @@ public sealed class LibraryStore
         _deletePoster = deletePoster ?? File.Delete;
         _getPosterExtension =
             getPosterExtension ?? PosterImage.TryGetExtensionAsync;
+        Log = log;
     }
 
     internal string RootPath { get; }
     internal string JsonPath { get; }
     internal string PostersPath { get; }
+    internal ActivityLog? Log { get; }
     public bool CanSave { get; private set; } = true;
     public string? LoadWarning { get; private set; }
 
     public async Task<LibraryData> LoadAsync(CancellationToken cancellationToken)
+    {
+        using var operation = Log?.Begin(LogAction.LibraryLoad, JsonPath);
+        try
+        {
+            var data = await LoadCoreAsync(cancellationToken, operation);
+            if (operation is not null) operation.Count = data.VideosByPath.Count;
+            operation?.Complete(LoadWarning is null ? LogOutcome.Success : LogOutcome.Failed);
+            return data;
+        }
+        catch (Exception error)
+        {
+            operation?.Fail(error);
+            throw;
+        }
+    }
+
+    private async Task<LibraryData> LoadCoreAsync(
+        CancellationToken cancellationToken, ActivityLog.Operation? operation)
     {
         try
         {
@@ -81,6 +103,7 @@ public sealed class LibraryStore
             catch (Exception error) when (error is JsonException or NotSupportedException
                 or ArgumentException or PathTooLongException)
             {
+                operation?.Fail(error);
                 try
                 {
                     var backup = Path.Combine(
@@ -90,6 +113,7 @@ public sealed class LibraryStore
                 }
                 catch (Exception backupError) when (backupError is IOException or UnauthorizedAccessException)
                 {
+                    operation?.Fail(backupError);
                     CanSave = false;
                     LoadWarning = $"손상된 library.json을 백업하지 못해 저장을 비활성화했습니다: {JsonPath}";
                 }
@@ -99,6 +123,7 @@ public sealed class LibraryStore
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
+            operation?.Fail(error);
             CanSave = false;
             LoadWarning = $"라이브러리 데이터를 읽지 못해 저장을 비활성화했습니다: {JsonPath} — {error.Message}";
             return new();
@@ -106,6 +131,22 @@ public sealed class LibraryStore
     }
 
     public async Task SaveAsync(LibraryData data, CancellationToken cancellationToken = default)
+    {
+        using var operation = Log?.Begin(LogAction.LibrarySave, JsonPath);
+        if (operation is not null) operation.Count = data.VideosByPath.Count;
+        try
+        {
+            await SaveCoreAsync(data, cancellationToken);
+            operation?.Complete();
+        }
+        catch (Exception error)
+        {
+            operation?.Fail(error);
+            throw;
+        }
+    }
+
+    private async Task SaveCoreAsync(LibraryData data, CancellationToken cancellationToken)
     {
         if (!CanSave)
         {
@@ -291,7 +332,17 @@ public sealed class LibraryStore
         var path = ResolvePosterPath(relativePath);
         if (path is not null)
         {
-            _deletePoster(path);
+            using var operation = Log?.Begin(LogAction.DeleteFile, path);
+            try
+            {
+                _deletePoster(path);
+                operation?.Complete();
+            }
+            catch (Exception error)
+            {
+                operation?.Fail(error);
+                throw;
+            }
         }
     }
 

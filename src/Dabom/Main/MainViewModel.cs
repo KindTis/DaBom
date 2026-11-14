@@ -1,4 +1,5 @@
 using Dabom.Library;
+using Dabom.Diagnostics;
 using Dabom.Metadata;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -572,6 +573,7 @@ public sealed class MainViewModel : ViewModelBase
     private async Task ScanAsync(bool preserveFeatured)
     {
         if (IsScanning || IsRecordingPlayback) return;
+        using var operation = _store.Log?.Begin(LogAction.Scan);
         var uiDispatcher =
             SynchronizationContext.Current is DispatcherSynchronizationContext
                 ? Dispatcher.CurrentDispatcher
@@ -607,6 +609,12 @@ public sealed class MainViewModel : ViewModelBase
             var newPaths = result.Videos.Keys
                 .Where(path => !_data.VideosByPath.ContainsKey(path))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (operation is not null)
+            {
+                operation.Count = result.Videos.Count;
+                operation.Added = newPaths.Count;
+                operation.Failed = result.UnavailablePaths.Count;
+            }
             var nextRecords = new Dictionary<string, VideoRecord>(
                 _data.VideosByPath, StringComparer.OrdinalIgnoreCase);
             var cacheChanged = false;
@@ -662,6 +670,8 @@ public sealed class MainViewModel : ViewModelBase
                         : VideoFileStatus.Missing,
                 StringComparer.OrdinalIgnoreCase);
             ApplyCurrentVideos(activePaths, preserveFeatured, states);
+            if (operation is not null)
+                operation.Missing = states.Count(pair => pair.Value == VideoFileStatus.Missing);
             ReplaceWarnings(result.Warnings);
             LastScanUtc = _utcNow();
             HasCompletedLibraryScan = true;
@@ -768,6 +778,7 @@ public sealed class MainViewModel : ViewModelBase
             {
                 await ApplyEnrichedRecordsAsync(committedPaths);
                 var processed = summary.Matched + summary.NotFound + summary.Failed;
+                if (operation is not null) operation.Failed = (operation.Failed ?? 0) + summary.Failed;
                 var finalMessage = processed == 0
                     ? result.Warnings.Count == 0
                         ? "폴더 확인을 마쳤습니다."
@@ -802,9 +813,11 @@ public sealed class MainViewModel : ViewModelBase
                     FinishMetadataAsync,
                     DispatcherPriority.Background).Task.Unwrap();
             }
+            operation?.Complete();
         }
         catch (Exception error)
         {
+            operation?.Fail(error);
             StatusMessage = $"폴더 확인에 실패했습니다: {error.Message}";
         }
         finally
@@ -1005,6 +1018,7 @@ public sealed class MainViewModel : ViewModelBase
     private async Task<VideoDeletionFailure?> DeletePreparedVideoAsync(
         VideoDeletionRequest request)
     {
+        using var operation = _store.Log?.Begin(LogAction.DeleteFile, request.Video.Path);
         if (!Videos.Contains(request.Video)) return FileStatusFailure(request.Video);
 
         var current = _probeFile(request.Video.Path);
@@ -1022,8 +1036,9 @@ public sealed class MainViewModel : ViewModelBase
                 _moveToRecycleBin(request.Video.Path);
                 moved = true;
             }
-            catch
+            catch (Exception error)
             {
+                operation?.Fail(error);
                 return new(
                     request.Video,
                     VideoDeletionFailureKind.RecycleBin,
@@ -1033,10 +1048,12 @@ public sealed class MainViewModel : ViewModelBase
 
         try
         {
+            if (operation is not null) operation.Count = moved ? 1 : 0;
             await _store.SaveAsync(next);
         }
-        catch
+        catch (Exception error)
         {
+            operation?.Fail(error);
             if (moved)
             {
                 request.Video.FileStatus = VideoFileStatus.Missing;
@@ -1053,12 +1070,14 @@ public sealed class MainViewModel : ViewModelBase
         }
 
         _data = next;
+        operation?.Complete();
         return null;
     }
 
     public async Task PlayAsync(VideoItemViewModel video)
     {
         if (!CanMutateLibrary) return;
+        using var operation = _store.Log?.Begin(LogAction.Playback, video.Path);
         IsRecordingPlayback = true;
         try
         {
@@ -1068,9 +1087,11 @@ public sealed class MainViewModel : ViewModelBase
                 {
                     throw new InvalidOperationException("기본 앱을 실행하지 못했습니다.");
                 }
+                operation?.Complete();
             }
             catch (Exception error)
             {
+                operation?.Fail(error);
                 StatusMessage = $"영상을 재생하지 못했습니다: {error.Message}";
                 return;
             }
@@ -1120,12 +1141,18 @@ public sealed class MainViewModel : ViewModelBase
                     : _metadataEnrichment.GetManualTvSeasonsAsync,
                 _metadataEnrichment is null
                     ? null
-                    : _metadataEnrichment.GetManualTvEpisodesAsync);
+                    : _metadataEnrichment.GetManualTvEpisodesAsync,
+                _metadataEnrichment is null
+                    ? null
+                    : _metadataEnrichment.GetManualRatingsAsync,
+                _store.Log);
 
     private async Task<string?> CommitMetadataAsync(
         MetadataEditorViewModel editor,
         CancellationToken cancellationToken)
     {
+        using var operation = _store.Log?.Begin(LogAction.MetadataSave, editor.Path,
+            imdbId: editor.OriginalRecord.ImdbId);
         string? newPoster = editor.OriginalRecord.Poster;
         string? createdPoster = null;
         try
@@ -1153,6 +1180,16 @@ public sealed class MainViewModel : ViewModelBase
             }
 
             var updated = editor.BuildRecord(newPoster);
+            if (operation is not null)
+            {
+                operation.ChangedFields = ChangedMetadataFields(editor.OriginalRecord, updated);
+                operation.RatingsChanged = editor.OriginalRecord.ImdbId != updated.ImdbId
+                    || editor.OriginalRecord.ImdbRating != updated.ImdbRating
+                    || editor.OriginalRecord.RottenTomatoesRating != updated.RottenTomatoesRating;
+                operation.ImdbId = updated.ImdbId;
+                operation.ImdbRating = updated.ImdbRating;
+                operation.RottenTomatoesRating = updated.RottenTomatoesRating;
+            }
             var records = new Dictionary<string, VideoRecord>(
                 _data.VideosByPath, StringComparer.OrdinalIgnoreCase)
             {
@@ -1182,13 +1219,34 @@ public sealed class MainViewModel : ViewModelBase
                 }
             }
 
+            operation?.Complete();
             return null;
         }
         catch (Exception error)
         {
+            operation?.Fail(error);
             return $"메타데이터를 저장하지 못했습니다: {error.Message}";
         }
     }
+
+    private static MetadataField[] ChangedMetadataFields(VideoRecord before, VideoRecord after) =>
+        Enum.GetValues<MetadataField>().Where(field => field switch
+        {
+            MetadataField.Title => before.Title != after.Title,
+            MetadataField.OriginalTitle => before.OriginalTitle != after.OriginalTitle,
+            MetadataField.SeriesTitle => before.SeriesTitle != after.SeriesTitle,
+            MetadataField.EpisodeTitle => before.EpisodeTitle != after.EpisodeTitle,
+            MetadataField.ReleaseDate => before.ReleaseDate != after.ReleaseDate,
+            MetadataField.Genres => !before.Genres.SequenceEqual(after.Genres),
+            MetadataField.Director => before.Director != after.Director,
+            MetadataField.Actors => !before.Actors.SequenceEqual(after.Actors),
+            MetadataField.Synopsis => before.Synopsis != after.Synopsis,
+            MetadataField.Poster => before.Poster != after.Poster,
+            MetadataField.MediaType => before.MediaType != after.MediaType,
+            MetadataField.SeasonNumber => before.SeasonNumber != after.SeasonNumber,
+            MetadataField.EpisodeNumber => before.EpisodeNumber != after.EpisodeNumber,
+            _ => false
+        }).ToArray();
 
     private async Task CommitEnrichedRecordAsync(
         string path,

@@ -1,4 +1,5 @@
 using Dabom.Library;
+using Dabom.Diagnostics;
 using Dabom.Main;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -17,6 +18,8 @@ public sealed class MetadataEditorViewModel : ViewModelBase
         Task<IReadOnlyList<TvSeasonCandidate>>>? _getTvSeasons;
     private readonly Func<MetadataCandidate, int, CancellationToken,
         Task<IReadOnlyList<TvEpisodeCandidate>>>? _getTvEpisodes;
+    private readonly Func<string, CancellationToken, Task<RatingsLookupResult>>? _getRatings;
+    private readonly ActivityLog? _log;
     private readonly CancellationTokenSource _lookupCancellation = new();
     private IReadOnlyList<MetadataCandidate> _searchCandidates = [];
     private IReadOnlyList<TvSeasonCandidate> _tvSeasons = [];
@@ -28,6 +31,9 @@ public sealed class MetadataEditorViewModel : ViewModelBase
     private int? _lookupHintEpisode;
     private string? _lookupHintText;
     private VideoRecord? _selectedBaseline;
+    private VideoRecord? _ratingsDraft;
+    private RatingsFailureKind? _ratingsFailure;
+    private bool _isRefreshingRatings;
     private Uri? _selectedPosterUri;
     private string _searchText;
     private string _seasonNumberText = string.Empty;
@@ -60,7 +66,9 @@ public sealed class MetadataEditorViewModel : ViewModelBase
         Func<MetadataCandidate, CancellationToken,
             Task<IReadOnlyList<TvSeasonCandidate>>>? getTvSeasons = null,
         Func<MetadataCandidate, int, CancellationToken,
-            Task<IReadOnlyList<TvEpisodeCandidate>>>? getTvEpisodes = null)
+            Task<IReadOnlyList<TvEpisodeCandidate>>>? getTvEpisodes = null,
+        Func<string, CancellationToken, Task<RatingsLookupResult>>? getRatings = null,
+        ActivityLog? log = null)
     {
         Path = path;
         OriginalRecord = record;
@@ -70,6 +78,8 @@ public sealed class MetadataEditorViewModel : ViewModelBase
         _getDetails = getDetails;
         _getTvSeasons = getTvSeasons;
         _getTvEpisodes = getTvEpisodes;
+        _getRatings = getRatings;
+        _log = log;
         _mediaType = record.MediaType;
         _seriesTitle = record.SeriesTitle ?? string.Empty;
         _episodeTitle = record.EpisodeTitle ?? string.Empty;
@@ -239,6 +249,7 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             if (Set(ref _isLookupInProgress, value))
             {
                 Raise(nameof(IsNotBusy));
+                Raise(nameof(CanRefreshRatings));
             }
         }
     }
@@ -269,6 +280,77 @@ public sealed class MetadataEditorViewModel : ViewModelBase
         .ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public string DurationText => LibraryRules.DurationText(OriginalRecord.DurationTicks);
 
+    private VideoRecord RatingsRecord => _ratingsDraft ?? _selectedBaseline ?? OriginalRecord;
+    public string ImdbRatingText => RatingsRecord.ImdbRating is double rating
+        ? $"{rating.ToString("0.0", CultureInfo.InvariantCulture)} / 10"
+        : "—";
+    public string RottenTomatoesRatingText => RatingsRecord.RottenTomatoesRating is int rating
+        ? $"{rating.ToString(CultureInfo.InvariantCulture)}%"
+        : "—";
+    public bool CanRefreshRatings => _getRatings is not null && IsNotBusy
+        && OmdbRatingsClient.IsValidImdbId(RatingsRecord.ImdbId);
+    public string RefreshRatingsButtonText => _isRefreshingRatings ? "조회 중…" : "평점 다시 조회";
+    public string? RatingsErrorText => _ratingsFailure switch
+    {
+        null => null,
+        RatingsFailureKind.MissingKey => "평점 조회 실패 · OMDb API 키 없음",
+        RatingsFailureKind.Configuration => "평점 조회 실패 · OMDb 설정 읽기 오류",
+        RatingsFailureKind.Authentication => "평점 조회 실패 · OMDb 인증 오류",
+        RatingsFailureKind.RateLimited => "평점 조회 실패 · OMDb 요청 한도 초과",
+        RatingsFailureKind.Transient => "평점 조회 실패 · 일시적인 연결 오류",
+        _ => "평점 조회 실패 · OMDb 응답 오류"
+    };
+
+    public async Task<bool> RefreshRatingsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanRefreshRatings) return false;
+        using var operation = _log?.Begin(LogAction.RatingsLookup, Path,
+            LogProvider.Omdb, imdbId: RatingsRecord.ImdbId);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _lookupCancellation.Token);
+        _isRefreshingRatings = true;
+        IsLookupInProgress = true;
+        Raise(nameof(RefreshRatingsButtonText));
+        try
+        {
+            var current = RatingsRecord;
+            var result = await _getRatings!(current.ImdbId!, linked.Token);
+            linked.Token.ThrowIfCancellationRequested();
+            _ratingsDraft = MetadataEnrichmentService.ApplyRatings(current, current, result);
+            _ratingsFailure = result.Failure;
+            if (operation is not null)
+            {
+                operation.RatingsFailure = result.Failure;
+                operation.ImdbRating = result.ImdbRating;
+                operation.RottenTomatoesRating = result.RottenTomatoesRating;
+            }
+            operation?.Complete(!result.Fetched ? LogOutcome.Failed
+                : result.ImdbRating is null && result.RottenTomatoesRating is null
+                    ? LogOutcome.NoRatings : LogOutcome.Success);
+            RaiseRatingsChanged();
+            return result.Fetched;
+        }
+        catch (OperationCanceledException error) when (linked.IsCancellationRequested)
+        {
+            operation?.Fail(error);
+            return false;
+        }
+        finally
+        {
+            _isRefreshingRatings = false;
+            IsLookupInProgress = false;
+            Raise(nameof(RefreshRatingsButtonText));
+        }
+    }
+
+    private void RaiseRatingsChanged()
+    {
+        Raise(nameof(ImdbRatingText));
+        Raise(nameof(RottenTomatoesRatingText));
+        Raise(nameof(RatingsErrorText));
+        Raise(nameof(CanRefreshRatings));
+    }
+
     public object? PreviewPoster
     {
         get => _previewPoster;
@@ -295,6 +377,7 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             {
                 Raise(nameof(IsNotSaving));
                 Raise(nameof(IsNotBusy));
+                Raise(nameof(CanRefreshRatings));
             }
         }
     }
@@ -320,6 +403,7 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             return false;
         }
 
+        using var operation = _log?.Begin(LogAction.MetadataSearch, Path, LogProvider.Tmdb);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _lookupCancellation.Token);
@@ -360,15 +444,19 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             ErrorMessage = candidates.Count == 0
                 ? "검색 결과가 없습니다"
                 : null;
+            if (operation is not null) operation.Count = candidates.Count;
+            operation?.Complete(candidates.Count == 0 ? LogOutcome.NotFound : LogOutcome.Success);
             return true;
         }
         catch (MetadataProviderException error)
         {
+            operation?.Fail(error);
             ErrorMessage = LookupError(error.Kind);
             return false;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        catch (OperationCanceledException error) when (linked.IsCancellationRequested)
         {
+            operation?.Fail(error);
             return false;
         }
         finally
@@ -710,6 +798,10 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             EpisodeTitle = episodeTitle,
             SeasonNumber = seasonNumber,
             EpisodeNumber = episodeNumber,
+            ImdbId = RatingsRecord.ImdbId,
+            ImdbRating = RatingsRecord.ImdbRating,
+            RottenTomatoesRating = RatingsRecord.RottenTomatoesRating,
+            RatingsFetched = RatingsRecord.RatingsFetched,
             UserEditedFields = edited
         };
     }
@@ -751,21 +843,29 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             return false;
         }
 
+        using var operation = _log?.Begin(LogAction.MetadataDetails, Path,
+            LogProvider.Tmdb, candidate.ResourceId);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _lookupCancellation.Token);
         IsLookupInProgress = true;
         try
         {
-            return ApplyDetails(await _getDetails(candidate, linked.Token));
+            var details = await _getDetails(candidate, linked.Token);
+            var applied = ApplyDetails(details);
+            if (operation is not null) operation.ImdbId = details.ImdbId;
+            operation?.Complete(applied ? LogOutcome.Success : LogOutcome.Failed);
+            return applied;
         }
         catch (MetadataProviderException error)
         {
+            operation?.Fail(error);
             ErrorMessage = LookupError(error.Kind);
             return false;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        catch (OperationCanceledException error) when (linked.IsCancellationRequested)
         {
+            operation?.Fail(error);
             return false;
         }
         finally
@@ -817,6 +917,9 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             OriginalRecord,
             baseline,
             details.Ratings);
+        _ratingsDraft = null;
+        _ratingsFailure = details.Ratings?.Failure;
+        RaiseRatingsChanged();
 
         _mediaType = _selectedBaseline.MediaType;
         _seriesTitle = _selectedBaseline.SeriesTitle ?? string.Empty;
@@ -846,7 +949,7 @@ public sealed class MetadataEditorViewModel : ViewModelBase
         PendingTvCandidate = null;
         IsSearchPopupOpen = false;
         SetLookupStep(LookupStep.None);
-        ErrorMessage = RatingsWarning(details.Ratings?.Failure);
+        ErrorMessage = null;
         return true;
     }
 
@@ -929,17 +1032,6 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             MetadataProviderFailureKind.Transient =>
                 "온라인 메타데이터 조회에 실패했습니다. 잠시 후 다시 시도하세요.",
             _ => "메타데이터 응답을 처리하지 못했습니다. 다시 시도하세요."
-        };
-
-    private static string? RatingsWarning(RatingsFailureKind? kind) =>
-        kind switch
-        {
-            RatingsFailureKind.Configuration
-                or RatingsFailureKind.Authentication =>
-                ".env의 DABOM_OMDB_API_KEY를 확인하세요. TMDB 메타데이터는 저장할 수 있습니다.",
-            RatingsFailureKind.RateLimited =>
-                "OMDb 요청 제한으로 평점만 가져오지 못했습니다. 나중에 다시 시도하세요.",
-            _ => null
         };
 
     private enum LookupStep

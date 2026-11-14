@@ -66,6 +66,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <Grid x:Name="SearchAnchor" Grid.ColumnSpan="2" Margin="0,0,0,12">
@@ -408,25 +409,68 @@
                          Text="{Binding ActorsText, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="쉼표로 구분" />
 
-                <TextBlock Grid.Row="8" Text="줄거리" Margin="0,9,12,9" />
-                <TextBox Grid.Row="8" Grid.Column="1" Height="150" Margin="0,3"
+                <TextBlock Grid.Row="8" Text="평점" Margin="0,18,12,0" />
+                <Border Grid.Row="8" Grid.Column="1" Margin="0,6,0,10" Padding="12"
+                        Background="{StaticResource SurfaceBrush}"
+                        CornerRadius="{StaticResource SurfaceCornerRadius}">
+                    <StackPanel>
+                        <WrapPanel>
+                            <StackPanel Margin="0,0,24,0">
+                                <TextBlock Text="IMDb" FontSize="12"
+                                           Foreground="{StaticResource MutedBrush}" />
+                                <TextBlock x:Name="ImdbRatingValue" Text="{Binding ImdbRatingText}"
+                                           FontSize="16" FontWeight="SemiBold" Margin="0,3,0,0"
+                                           AutomationProperties.Name="{Binding ImdbRatingText, StringFormat='IMDb 평점 {0}'}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Rotten Tomatoes" FontSize="12"
+                                           Foreground="{StaticResource MutedBrush}" />
+                                <TextBlock x:Name="RottenTomatoesRatingValue"
+                                           Text="{Binding RottenTomatoesRatingText}"
+                                           FontSize="16" FontWeight="SemiBold" Margin="0,3,0,0"
+                                           AutomationProperties.Name="{Binding RottenTomatoesRatingText, StringFormat='Rotten Tomatoes 평점 {0}'}" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <Button x:Name="RefreshRatingsButton" Content="{Binding RefreshRatingsButtonText}"
+                                IsEnabled="{Binding CanRefreshRatings}" Click="OnRefreshRatings"
+                                HorizontalAlignment="Left" Margin="0,10,0,0" Padding="10,6"
+                                ToolTipService.ShowOnDisabled="True"
+                                ToolTip="현재 작품의 IMDb ID로 평점만 다시 조회합니다. IMDb ID가 없으면 온라인 검색에서 작품을 먼저 선택하세요." />
+                        <TextBlock x:Name="RatingsError" Text="{Binding RatingsErrorText}"
+                                   TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"
+                                   Foreground="#FFE28B8B">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding RatingsErrorText}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Grid.Row="9" Text="줄거리" Margin="0,9,12,9" />
+                <TextBox Grid.Row="9" Grid.Column="1" Height="150" Margin="0,3"
                          Padding="9,7" AcceptsReturn="True" TextWrapping="Wrap"
                          VerticalScrollBarVisibility="Auto"
                          Text="{Binding Synopsis, UpdateSourceTrigger=PropertyChanged}" />
 
-                <TextBlock Grid.Row="9" Text="파일 크기" Margin="0,12,12,6" />
-                <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding FileSizeText}"
+                <TextBlock Grid.Row="10" Text="파일 크기" Margin="0,12,12,6" />
+                <TextBlock Grid.Row="10" Grid.Column="1" Text="{Binding FileSizeText}"
                            Margin="0,12,0,6" Foreground="{StaticResource MutedBrush}" />
 
-                <TextBlock Grid.Row="10" Text="수정일" Margin="0,6,12,6" />
-                <TextBlock Grid.Row="10" Grid.Column="1" Text="{Binding ModifiedText}"
+                <TextBlock Grid.Row="11" Text="수정일" Margin="0,6,12,6" />
+                <TextBlock Grid.Row="11" Grid.Column="1" Text="{Binding ModifiedText}"
                            Margin="0,6" Foreground="{StaticResource MutedBrush}" />
 
-                <TextBlock Grid.Row="11" Text="재생시간" Margin="0,6,12,6" />
-                <TextBlock Grid.Row="11" Grid.Column="1" Text="{Binding DurationText}"
+                <TextBlock Grid.Row="12" Text="재생시간" Margin="0,6,12,6" />
+                <TextBlock Grid.Row="12" Grid.Column="1" Text="{Binding DurationText}"
                            Margin="0,6" Foreground="{StaticResource MutedBrush}" />
 
-                <TextBlock Grid.Row="12" Grid.ColumnSpan="2" Text="{Binding ErrorMessage}"
+                <TextBlock Grid.Row="13" Grid.ColumnSpan="2" Text="{Binding ErrorMessage}"
                            Foreground="#FFE28B8B" TextWrapping="Wrap" Margin="0,16,0,0" />
             </Grid>
         </ScrollViewer>

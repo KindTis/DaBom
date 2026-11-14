@@ -1,10 +1,12 @@
 using Dabom.Library;
+using Dabom.Diagnostics;
 using Dabom.Main;
 using Dabom.Metadata;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace Dabom;
 
@@ -12,11 +14,15 @@ public partial class App : Application
 {
     private readonly HttpClient _httpClient = new();
     private readonly CancellationTokenSource _lifetime = new();
+    private ActivityLog? _log;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        var dataRoot = System.IO.Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData), "Dabom");
+        using var operation = StartDiagnostics(dataRoot);
         base.OnStartup(e);
-        var store = new LibraryStore();
+        var store = new LibraryStore(dataRoot, log: _log);
         var data = await store.LoadAsync(CancellationToken.None);
         var warning = store.LoadWarning;
 
@@ -26,12 +32,12 @@ public partial class App : Application
             _httpClient,
             () => LocalEnvironment.ReadFromLocalApplicationData(
                 localAppData,
-                "DABOM_TMDB_ACCESS_TOKEN"));
+                "DABOM_TMDB_ACCESS_TOKEN")) { Log = _log };
         var ratings = new OmdbRatingsClient(
             _httpClient,
             () => LocalEnvironment.ReadFromLocalApplicationData(
                 localAppData,
-                "DABOM_OMDB_API_KEY"));
+                "DABOM_OMDB_API_KEY")) { Log = _log };
         var enrichment = new MetadataEnrichmentService(
             new MediaFilenameParser(),
             [tmdb],
@@ -50,6 +56,16 @@ public partial class App : Application
         SetWindowTaskbarIdentity(new WindowInteropHelper(window).EnsureHandle());
         window.Show();
         await viewModel.InitializeAsync(warning);
+        operation.Complete();
+    }
+
+    internal ActivityLog.Operation StartDiagnostics(string dataRoot)
+    {
+        _log = new ActivityLog(System.IO.Path.Combine(dataRoot, "logs"));
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        return _log.Begin(LogAction.AppStart);
     }
 
     internal static void SetWindowTaskbarIdentity(nint windowHandle)
@@ -101,9 +117,39 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _lifetime.Cancel();
-        _httpClient.Dispose();
-        base.OnExit(e);
+        try
+        {
+            using var operation = _log?.Begin(LogAction.AppExit);
+            _lifetime.Cancel();
+            _httpClient.Dispose();
+            base.OnExit(e);
+            operation?.Complete();
+        }
+        finally
+        {
+            DispatcherUnhandledException -= OnDispatcherUnhandledException;
+            AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+            TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+            _log?.Dispose();
+        }
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e) =>
+        RecordUnhandledException(e.Exception);
+
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception error) RecordUnhandledException(error);
+        if (e.IsTerminating) _log?.Dispose();
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e) =>
+        RecordUnhandledException(e.Exception);
+
+    private void RecordUnhandledException(Exception error)
+    {
+        using var operation = _log?.Begin(LogAction.UnhandledException);
+        operation?.Fail(error);
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
