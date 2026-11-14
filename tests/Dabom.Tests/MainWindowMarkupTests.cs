@@ -222,6 +222,8 @@ public sealed class MainWindowMarkupTests
         StringAssert.Contains(markup, "Text=\"제목, 감독, 배우 이름으로 검색\"");
         StringAssert.Contains(markup, "Text=\"Ctrl K\"");
         StringAssert.Contains(markup, "Text=\"정렬\"");
+        StringAssert.Contains(markup, "Content=\"최근 등록\"");
+        StringAssert.Contains(markup, "VideoSort.RecentlyRegistered");
         StringAssert.Contains(markup, "AutomationProperties.Name=\"영상 검색\"");
         StringAssert.Contains(markup, "AutomationProperties.Name=\"정렬\"");
         StringAssert.Contains(markup, "<Button x:Name=\"SortDirectionButton\"");
@@ -1023,7 +1025,7 @@ public sealed class MainWindowMarkupTests
             Assert.AreEqual(0, list.SelectedItems.Count);
 
             SelectBoth();
-            viewModel.IsSortDescending = true;
+            viewModel.IsSortDescending = !viewModel.IsSortDescending;
             Assert.AreEqual(0, list.SelectedItems.Count);
         }
         finally

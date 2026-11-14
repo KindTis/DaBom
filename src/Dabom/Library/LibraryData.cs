@@ -80,6 +80,7 @@ public sealed record VideoRecord
     public HashSet<MetadataField> UserEditedFields { get; init; } = [];
     public long FileSizeBytes { get; init; }
     public DateTimeOffset LastWriteTimeUtc { get; init; }
+    public DateTimeOffset? RegisteredAtUtc { get; init; }
     public long? DurationTicks { get; init; }
     public DateTimeOffset? LastPlayedUtc { get; init; }
 }
@@ -106,5 +107,5 @@ public enum VideoSort
 {
     Title,
     ReleaseDate,
-    FileModified
+    RecentlyRegistered
 }

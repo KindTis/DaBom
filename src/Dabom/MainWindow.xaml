@@ -655,7 +655,7 @@
                                       SelectedValuePath="Tag">
                                 <ComboBoxItem Content="제목" Tag="{x:Static library:VideoSort.Title}" />
                                 <ComboBoxItem Content="개봉일" Tag="{x:Static library:VideoSort.ReleaseDate}" />
-                                <ComboBoxItem Content="파일 수정일" Tag="{x:Static library:VideoSort.FileModified}" />
+                                <ComboBoxItem Content="최근 등록" Tag="{x:Static library:VideoSort.RecentlyRegistered}" />
                             </ComboBox>
                             <Button x:Name="SortDirectionButton"
                                     Width="40" Height="40" Margin="8,0,0,0" Padding="0"

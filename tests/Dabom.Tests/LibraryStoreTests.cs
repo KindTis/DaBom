@@ -51,6 +51,7 @@ public sealed class LibraryStoreTests
                         UserEditedFields = [MetadataField.Synopsis, MetadataField.Poster],
                         FileSizeBytes = 10,
                         LastWriteTimeUtc = DateTimeOffset.Parse("2026-07-18T09:00:00Z"),
+                        RegisteredAtUtc = DateTimeOffset.Parse("2026-07-18T11:00:00Z"),
                         DurationTicks = 20,
                         LastPlayedUtc = DateTimeOffset.Parse("2026-07-18T10:00:00Z")
                     }
@@ -90,6 +91,7 @@ public sealed class LibraryStoreTests
                 actualVideo.UserEditedFields.ToArray());
             Assert.AreEqual(expectedVideo.FileSizeBytes, actualVideo.FileSizeBytes);
             Assert.AreEqual(expectedVideo.LastWriteTimeUtc, actualVideo.LastWriteTimeUtc);
+            Assert.AreEqual(expectedVideo.RegisteredAtUtc, actualVideo.RegisteredAtUtc);
             Assert.AreEqual(expectedVideo.DurationTicks, actualVideo.DurationTicks);
             Assert.AreEqual(expectedVideo.LastPlayedUtc, actualVideo.LastPlayedUtc);
             Assert.IsTrue(actual.VideosByPath.Comparer.Equals(StringComparer.OrdinalIgnoreCase));

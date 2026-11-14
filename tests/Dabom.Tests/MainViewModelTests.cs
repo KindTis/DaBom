@@ -15,6 +15,152 @@ namespace Dabom.Tests;
 [TestClass]
 public sealed class MainViewModelTests
 {
+    [STATestMethod]
+    public void RecentRegistration_MigratesExistingVideosAndKeepsNewRegistrationAcrossRestart() => RunOnDispatcher(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("dabom-registration-");
+        try
+        {
+            var older = Path.Combine(root.FullName, "Alpha.mkv");
+            var newer = Path.Combine(root.FullName, "Zulu.mkv");
+            var added = Path.Combine(root.FullName, "Bravo.mkv");
+            var olderTime = DateTimeOffset.Parse("2020-01-01T00:00:00Z");
+            var newerTime = DateTimeOffset.Parse("2024-01-01T00:00:00Z");
+            var now = DateTimeOffset.Parse("2026-09-27T00:00:00Z");
+            var store = new LibraryStore(root.FullName);
+            var data = CachedData(root.FullName, older, newer);
+            data.VideosByPath[older] = data.VideosByPath[older] with
+            {
+                LastWriteTimeUtc = olderTime,
+                RegisteredAtUtc = null
+            };
+            data.VideosByPath[newer] = data.VideosByPath[newer] with
+            {
+                LastWriteTimeUtc = newerTime,
+                RegisteredAtUtc = null
+            };
+            await store.SaveAsync(data);
+            var vm = new MainViewModel(store, new TimestampScanner(
+                (older, olderTime), (newer, newerTime)),
+                await store.LoadAsync(CancellationToken.None), _ => true, () => now, _ => 0);
+
+            await vm.InitializeAsync(null);
+
+            CollectionAssert.AreEqual(new[] { newer, older },
+                vm.VisibleItems.Cast<VideoItemViewModel>().Select(video => video.Path).ToArray());
+            Assert.IsTrue(vm.IsSortDescending);
+            Assert.AreEqual(VideoSort.RecentlyRegistered, vm.SelectedSort);
+
+            var migrated = await store.LoadAsync(CancellationToken.None);
+            Assert.AreEqual(olderTime, migrated.VideosByPath[older].RegisteredAtUtc);
+            Assert.AreEqual(newerTime, migrated.VideosByPath[newer].RegisteredAtUtc);
+            var restarted = new MainViewModel(store, new TimestampScanner(
+                (older, now.AddDays(1)), (newer, newerTime), (added, DateTimeOffset.UnixEpoch)),
+                migrated, _ => true, () => now, _ => 0);
+            await restarted.InitializeAsync(null);
+
+            CollectionAssert.AreEqual(new[] { added, newer, older },
+                restarted.VisibleItems.Cast<VideoItemViewModel>().Select(video => video.Path).ToArray());
+            var persisted = await store.LoadAsync(CancellationToken.None);
+            Assert.AreEqual(olderTime, persisted.VideosByPath[older].RegisteredAtUtc);
+            Assert.AreEqual(now.AddDays(1), persisted.VideosByPath[older].LastWriteTimeUtc);
+            Assert.AreEqual(now, persisted.VideosByPath[added].RegisteredAtUtc);
+
+            now = now.AddDays(3);
+            await restarted.ScanAsync();
+            Assert.AreEqual(persisted.VideosByPath[added].RegisteredAtUtc,
+                (await store.LoadAsync(CancellationToken.None)).VideosByPath[added].RegisteredAtUtc);
+            restarted.ToggleSortDirectionCommand.Execute(null);
+            CollectionAssert.AreEqual(new[] { older, newer, added },
+                restarted.VisibleItems.Cast<VideoItemViewModel>().Select(video => video.Path).ToArray());
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    });
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RecentRegistration_RecordsEachTimestampAndPreservesTiesAcrossRestart(bool advanceClock) => RunOnDispatcher(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("dabom-registration-order-");
+        try
+        {
+            var paths = new[] { "Zulu.mkv", "Alpha.mkv", "Bravo.mkv" }
+                .Select(name => Path.Combine(root.FullName, name)).ToArray();
+            var registered = DateTimeOffset.Parse("2026-09-27T01:00:00Z");
+            var clockReads = 0;
+            var store = new LibraryStore(root.FullName);
+            var vm = new MainViewModel(store, new StubScanner(paths),
+                new LibraryData { Locations = [root.FullName] }, _ => true,
+                () => registered.AddSeconds(advanceClock ? clockReads++ : 0), _ => 0);
+            await vm.InitializeAsync(null);
+
+            var saved = await store.LoadAsync(CancellationToken.None);
+            Assert.AreEqual(registered, saved.VideosByPath[paths[0]].RegisteredAtUtc);
+            Assert.AreEqual(registered.AddSeconds(advanceClock ? 1 : 0),
+                saved.VideosByPath[paths[1]].RegisteredAtUtc);
+            Assert.AreEqual(registered.AddSeconds(advanceClock ? 2 : 0),
+                saved.VideosByPath[paths[2]].RegisteredAtUtc);
+            var expected = advanceClock ? paths.AsEnumerable().Reverse().ToArray() : paths;
+            CollectionAssert.AreEqual(expected,
+                vm.VisibleItems.Cast<VideoItemViewModel>().Select(video => video.Path).ToArray());
+
+            var restarted = new MainViewModel(store, new StubScanner(paths.AsEnumerable().Reverse().ToArray()),
+                saved, _ => true, () => registered.AddDays(1), _ => 0);
+            await restarted.InitializeAsync(null);
+            CollectionAssert.AreEqual(expected,
+                restarted.VisibleItems.Cast<VideoItemViewModel>().Select(video => video.Path).ToArray());
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    });
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RecentRegistration_MigratesMissingAndInactiveVideosWithoutChangingExistingTimestamp(bool withoutLocations) => RunOnDispatcher(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("dabom-registration-missing-");
+        try
+        {
+            var active = Path.Combine(root.FullName, "Active");
+            var missing = Path.Combine(active, "Missing.mkv");
+            var inactive = Path.Combine(root.FullName, "Inactive.mkv");
+            var existing = Path.Combine(active, "Registered.mkv");
+            var modified = DateTimeOffset.Parse("2020-01-01T00:00:00Z");
+            var registered = DateTimeOffset.Parse("2024-01-01T00:00:00Z");
+            var data = CachedData(active, missing, inactive, existing);
+            if (withoutLocations) data = data with { Locations = [] };
+            data.VideosByPath[missing] = data.VideosByPath[missing] with
+            {
+                LastWriteTimeUtc = modified,
+                RegisteredAtUtc = null
+            };
+            data.VideosByPath[inactive] = data.VideosByPath[missing];
+            data.VideosByPath[existing] = data.VideosByPath[existing] with { RegisteredAtUtc = registered };
+            var store = new LibraryStore(root.FullName);
+            await store.SaveAsync(data);
+            var vm = CreateViewModel(store, new StubScanner(), data);
+
+            await vm.InitializeAsync(null);
+
+            var saved = await store.LoadAsync(CancellationToken.None);
+            Assert.AreEqual(modified, saved.VideosByPath[missing].RegisteredAtUtc);
+            Assert.AreEqual(modified, saved.VideosByPath[inactive].RegisteredAtUtc);
+            Assert.AreEqual(registered, saved.VideosByPath[existing].RegisteredAtUtc);
+            Assert.AreEqual(withoutLocations ? 0 : 2, vm.VisibleCount);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    });
+
     [TestMethod]
     public async Task Search_ClearsExcludedSelectionButKeepsIncludedSelection()
     {
@@ -162,6 +308,8 @@ public sealed class MainViewModelTests
                 data);
             await vm.ScanAsync();
 
+            vm.SelectedSort = VideoSort.Title;
+            vm.IsSortDescending = false;
             var titleSeason = vm.VisibleItems.OfType<SeasonItemViewModel>().Single();
             Assert.AreEqual("이름 B", titleSeason.DisplayTitle);
             CollectionAssert.AreEqual(
@@ -186,7 +334,7 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
-    public async Task Overview_FileModifiedSortOrdersGroupAndItsEpisodesTogether()
+    public async Task Overview_RecentlyRegisteredSortOrdersGroupAndItsEpisodesTogether()
     {
         var root = Directory.CreateTempSubdirectory("dabom-season-file-order-");
         try
@@ -200,29 +348,26 @@ public sealed class MainViewModelTests
             var data = CachedData(root.FullName, first, second, movie);
             data.VideosByPath[first] = TvRecord("First", "시리즈", 1, 1, "10") with
             {
-                LastWriteTimeUtc = firstTime
+                RegisteredAtUtc = firstTime
             };
             data.VideosByPath[second] = TvRecord("Second", "시리즈", 1, 2, "10") with
             {
-                LastWriteTimeUtc = secondTime
+                RegisteredAtUtc = secondTime
             };
             data.VideosByPath[movie] = data.VideosByPath[movie] with
             {
                 Title = "Movie",
                 MediaType = MediaType.Movie,
-                LastWriteTimeUtc = movieTime
+                RegisteredAtUtc = movieTime
             };
             var vm = CreateViewModel(
                 new LibraryStore(root.FullName),
-                new TimestampScanner(
-                    (first, firstTime),
-                    (second, secondTime),
-                    (movie, movieTime)),
+                new StubScanner(first, second, movie),
                 data);
             await vm.ScanAsync();
 
             vm.IsSortDescending = true;
-            vm.SelectedSort = VideoSort.FileModified;
+            vm.SelectedSort = VideoSort.RecentlyRegistered;
 
             var season = (SeasonItemViewModel)vm.VisibleItems[0];
             Assert.AreEqual(movie, ((VideoItemViewModel)vm.VisibleItems[1]).Path);
@@ -1109,7 +1254,7 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
-    public void SortDirection_DefaultsToAscendingAndRemainsSelectedAcrossCriteria()
+    public void SortDirection_DefaultsToRecentlyRegisteredDescendingAndRemainsSelectedAcrossCriteria()
     {
         var root = Directory.CreateTempSubdirectory("dabom-sort-");
         try
@@ -1126,19 +1271,19 @@ public sealed class MainViewModelTests
             {
                 Title = "Charlie",
                 ReleaseDate = new DateOnly(2020, 1, 1),
-                LastWriteTimeUtc = charlieTime
+                RegisteredAtUtc = charlieTime
             }, store));
             vm.Videos.Add(new VideoItemViewModel(alpha, new VideoRecord
             {
                 Title = "Alpha",
                 ReleaseDate = new DateOnly(2024, 1, 1),
-                LastWriteTimeUtc = alphaTime
+                RegisteredAtUtc = alphaTime
             }, store));
             vm.Videos.Add(new VideoItemViewModel(bravo, new VideoRecord
             {
                 Title = "Bravo",
                 ReleaseDate = new DateOnly(2022, 1, 1),
-                LastWriteTimeUtc = bravoTime
+                RegisteredAtUtc = bravoTime
             }, store));
 
             string[] Titles() => vm.VisibleVideos.Cast<VideoItemViewModel>()
@@ -1150,26 +1295,30 @@ public sealed class MainViewModelTests
                 3,
                 initialTitles.Length,
                 $"실제 제목: {string.Join(", ", initialTitles)}; 상태: {vm.StatusMessage}");
-            CollectionAssert.AreEqual(new[] { "Alpha", "Bravo", "Charlie" }, initialTitles);
-            Assert.AreEqual(VideoSort.Title, vm.SelectedSort);
-            Assert.IsFalse(vm.IsSortDescending);
+            CollectionAssert.AreEqual(new[] { "Bravo", "Charlie", "Alpha" }, initialTitles);
+            Assert.AreEqual(VideoSort.RecentlyRegistered, vm.SelectedSort);
+            Assert.IsTrue(vm.IsSortDescending);
             var toggleDirection = typeof(MainViewModel)
                 .GetProperty("ToggleSortDirectionCommand")?
                 .GetValue(vm) as System.Windows.Input.ICommand;
             Assert.IsNotNull(toggleDirection, "정렬 방향 전환 명령이 필요합니다.");
 
             toggleDirection.Execute(null);
-            CollectionAssert.AreEqual(new[] { "Charlie", "Bravo", "Alpha" }, Titles());
+            CollectionAssert.AreEqual(new[] { "Alpha", "Charlie", "Bravo" }, Titles());
 
             vm.SelectedSort = VideoSort.ReleaseDate;
+            CollectionAssert.AreEqual(new[] { "Charlie", "Bravo", "Alpha" }, Titles());
+            Assert.IsFalse(vm.IsSortDescending);
+
+            toggleDirection.Execute(null);
             CollectionAssert.AreEqual(new[] { "Alpha", "Bravo", "Charlie" }, Titles());
+
+            vm.SelectedSort = VideoSort.Title;
+            CollectionAssert.AreEqual(new[] { "Charlie", "Bravo", "Alpha" }, Titles());
             Assert.IsTrue(vm.IsSortDescending);
 
             toggleDirection.Execute(null);
-            CollectionAssert.AreEqual(new[] { "Charlie", "Bravo", "Alpha" }, Titles());
-
-            vm.SelectedSort = VideoSort.FileModified;
-            CollectionAssert.AreEqual(new[] { "Alpha", "Charlie", "Bravo" }, Titles());
+            CollectionAssert.AreEqual(new[] { "Alpha", "Bravo", "Charlie" }, Titles());
             Assert.IsFalse(vm.IsSortDescending);
         }
         finally
@@ -2931,7 +3080,7 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
-    public void MetadataSave_PreservesStatusAndProviderReferences()
+    public void MetadataSave_PreservesStatusProviderReferencesAndRegistrationTime()
     {
         RunOnDispatcher(async () =>
         {
@@ -2949,7 +3098,8 @@ public sealed class MainViewModelTests
                 {
                     Title = "이전 제목",
                     MetadataStatus = MetadataStatus.Failed,
-                    ProviderReferences = references
+                    ProviderReferences = references,
+                    RegisteredAtUtc = DateTimeOffset.Parse("2026-09-27T00:00:00Z")
                 };
                 var vm = CreateViewModel(
                     new LibraryStore(root.FullName),
@@ -2964,6 +3114,7 @@ public sealed class MainViewModelTests
                 Assert.IsTrue(await editor.SaveAsync());
 
                 var updated = vm.Videos.Single().Record;
+                Assert.AreEqual(DateTimeOffset.Parse("2026-09-27T00:00:00Z"), updated.RegisteredAtUtc);
                 Assert.AreEqual(
                     MetadataStatus.Failed,
                     updated.MetadataStatus);
@@ -5171,7 +5322,8 @@ public sealed class MainViewModelTests
             path => new VideoRecord
             {
                 FileSizeBytes = 1,
-                LastWriteTimeUtc = DateTimeOffset.UnixEpoch
+                LastWriteTimeUtc = DateTimeOffset.UnixEpoch,
+                RegisteredAtUtc = DateTimeOffset.UnixEpoch
             },
             StringComparer.OrdinalIgnoreCase)
     };
@@ -5190,6 +5342,7 @@ public sealed class MainViewModelTests
         EpisodeNumber = episodeNumber,
         FileSizeBytes = 1,
         LastWriteTimeUtc = DateTimeOffset.UnixEpoch,
+        RegisteredAtUtc = DateTimeOffset.UnixEpoch,
         ProviderReferences = seriesId is null
             ? []
             : [new("tmdb", "tv-series", seriesId)]

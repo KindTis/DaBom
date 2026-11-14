@@ -63,10 +63,10 @@ public sealed class CommandStateTests
                 Assert.IsFalse(vm.OpenMetadataCommand.CanExecute(null));
                 Assert.IsFalse(vm.RemoveLocationCommand.CanExecute(root.FullName));
                 vm.SearchText = "Movie";
-                vm.SelectedSort = VideoSort.FileModified;
+                vm.SelectedSort = VideoSort.ReleaseDate;
                 vm.SelectedVideo = vm.Videos.Single(video => video.Path == path);
                 Assert.AreEqual("Movie", vm.SearchText);
-                Assert.AreEqual(VideoSort.FileModified, vm.SelectedSort);
+                Assert.AreEqual(VideoSort.ReleaseDate, vm.SelectedSort);
                 Assert.AreEqual(path, vm.SelectedVideo.Path);
 
                 provider.Complete();
@@ -388,7 +388,8 @@ public sealed class CommandStateTests
             path => new VideoRecord
             {
                 FileSizeBytes = 1,
-                LastWriteTimeUtc = DateTimeOffset.UnixEpoch
+                LastWriteTimeUtc = DateTimeOffset.UnixEpoch,
+                RegisteredAtUtc = DateTimeOffset.UnixEpoch
             },
             StringComparer.OrdinalIgnoreCase)
     };

@@ -509,23 +509,23 @@ public sealed class MainViewModel : ViewModelBase
         }
     }
 
-    private VideoSort _selectedSort;
+    private VideoSort _selectedSort = VideoSort.RecentlyRegistered;
     public VideoSort SelectedSort
     {
         get => _selectedSort;
         set
         {
-            if (Set(ref _selectedSort, value)) ApplySort();
+            if (Set(ref _selectedSort, value)) RefreshLibraryView(false);
         }
     }
 
-    private bool _isSortDescending;
+    private bool _isSortDescending = true;
     public bool IsSortDescending
     {
         get => _isSortDescending;
         set
         {
-            if (Set(ref _isSortDescending, value)) ApplySort();
+            if (Set(ref _isSortDescending, value)) RefreshLibraryView(false);
         }
     }
 
@@ -545,6 +545,23 @@ public sealed class MainViewModel : ViewModelBase
             ApplyCurrentVideos(_data.VideosByPath.Keys.Where(path =>
                 _data.Locations.Any(location => IsWithinLocation(path, location))));
             await ScanAsync(preserveFeatured: true);
+        }
+        else
+        {
+            var records = CopyRecordsWithRegistrationTimes(out var changed);
+            if (changed)
+            {
+                try
+                {
+                    var next = _data with { VideosByPath = records };
+                    await _store.SaveAsync(next);
+                    _data = next;
+                }
+                catch (Exception error)
+                {
+                    StatusMessage = $"기존 영상의 등록 시각을 저장하지 못했습니다: {error.Message}";
+                }
+            }
         }
 
         if (_isInitialLibraryLoad)
@@ -615,16 +632,15 @@ public sealed class MainViewModel : ViewModelBase
                 operation.Added = newPaths.Count;
                 operation.Failed = result.UnavailablePaths.Count;
             }
-            var nextRecords = new Dictionary<string, VideoRecord>(
-                _data.VideosByPath, StringComparer.OrdinalIgnoreCase);
-            var cacheChanged = false;
+            var nextRecords = CopyRecordsWithRegistrationTimes(out var cacheChanged);
             foreach (var scanned in result.Videos.Values)
             {
                 nextRecords.TryGetValue(scanned.Path, out var old);
                 var next = (old ?? new VideoRecord
                 {
                     Title = Path.GetFileNameWithoutExtension(scanned.Path),
-                    MetadataStatus = MetadataStatus.Pending
+                    MetadataStatus = MetadataStatus.Pending,
+                    RegisteredAtUtc = _utcNow().ToUniversalTime()
                 }) with
                 {
                     FileSizeBytes = scanned.FileSizeBytes,
@@ -1457,7 +1473,7 @@ public sealed class MainViewModel : ViewModelBase
     private void RefreshLibraryView(bool refreshFilterOptions)
     {
         if (refreshFilterOptions) RefreshFilterOptions();
-        _visibleVideos.Refresh();
+        ApplySort();
         RebuildVisibleItems();
         Raise(nameof(VisibleCount));
         Raise(nameof(IsFilterEmptyStateVisible));
@@ -1684,22 +1700,49 @@ public sealed class MainViewModel : ViewModelBase
             : Videos.Single(video => video.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
     }
 
+    private Dictionary<string, VideoRecord> CopyRecordsWithRegistrationTimes(out bool changed)
+    {
+        var records = new Dictionary<string, VideoRecord>(
+            _data.VideosByPath, StringComparer.OrdinalIgnoreCase);
+        changed = false;
+        foreach (var (path, record) in _data.VideosByPath)
+        {
+            if (record.RegisteredAtUtc is not null) continue;
+            records[path] = record with { RegisteredAtUtc = record.LastWriteTimeUtc };
+            changed = true;
+        }
+        return records;
+    }
+
     private void ApplySort()
     {
+        // 같은 등록 시각은 라이브러리에 저장된 발견 순서를 유지한다.
+        var registrationPositions = _data.VideosByPath.Keys
+            .Select((path, index) => (path, index))
+            .ToDictionary(item => item.path, item => item.index, StringComparer.OrdinalIgnoreCase);
         _visibleVideos.CustomSort = Comparer<VideoItemViewModel>.Create((left, right) => SelectedSort switch
         {
             VideoSort.ReleaseDate => CompareNullable(
                 left.Record.ReleaseDate,
                 right.Record.ReleaseDate,
                 IsSortDescending),
-            VideoSort.FileModified => IsSortDescending
-                ? right.Record.LastWriteTimeUtc.CompareTo(left.Record.LastWriteTimeUtc)
-                : left.Record.LastWriteTimeUtc.CompareTo(right.Record.LastWriteTimeUtc),
+            VideoSort.RecentlyRegistered => CompareRegistration(left, right),
             _ => IsSortDescending
                 ? StringComparer.CurrentCultureIgnoreCase.Compare(right.DisplayTitle, left.DisplayTitle)
                 : StringComparer.CurrentCultureIgnoreCase.Compare(left.DisplayTitle, right.DisplayTitle)
         });
-        RefreshLibraryView(false);
+
+        int CompareRegistration(VideoItemViewModel left, VideoItemViewModel right)
+        {
+            var comparison = CompareNullable<DateTimeOffset>(
+                left.Record.RegisteredAtUtc ?? left.Record.LastWriteTimeUtc,
+                right.Record.RegisteredAtUtc ?? right.Record.LastWriteTimeUtc,
+                IsSortDescending);
+            return comparison != 0
+                ? comparison
+                : registrationPositions.GetValueOrDefault(left.Path)
+                    .CompareTo(registrationPositions.GetValueOrDefault(right.Path));
+        }
     }
 
     private void RefreshCommandStates()
