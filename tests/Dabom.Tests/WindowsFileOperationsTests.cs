@@ -1,4 +1,5 @@
 using Dabom.Library;
+using Microsoft.Win32.SafeHandles;
 using System.IO;
 
 namespace Dabom.Tests;
@@ -6,8 +7,10 @@ namespace Dabom.Tests;
 [TestClass]
 public sealed class WindowsFileOperationsTests
 {
-    [TestMethod]
-    public void Probe_SameFileTwice_ReturnsSameIdentity()
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Probe_SameFileTwice_ReturnsSameIdentity(bool useBasicIdentity)
     {
         var root = Directory.CreateTempSubdirectory("dabom-file-id-");
         try
@@ -15,8 +18,8 @@ public sealed class WindowsFileOperationsTests
             var path = Path.Combine(root.FullName, "Movie.mkv");
             File.WriteAllText(path, "original");
 
-            var first = WindowsFileOperations.Probe(path);
-            var second = WindowsFileOperations.Probe(path);
+            var first = Probe(path, useBasicIdentity);
+            var second = Probe(path, useBasicIdentity);
 
             Assert.AreEqual(VideoFileStatus.Present, first.Status);
             Assert.IsNotNull(first.Identity);
@@ -28,8 +31,11 @@ public sealed class WindowsFileOperationsTests
         }
     }
 
-    [TestMethod]
-    public void Probe_ReplacementMovedOverPath_ReturnsReplacementIdentity()
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Probe_ReplacementMovedOverPath_ReturnsReplacementIdentity(
+        bool useBasicIdentity)
     {
         var root = Directory.CreateTempSubdirectory("dabom-file-replace-");
         try
@@ -38,11 +44,11 @@ public sealed class WindowsFileOperationsTests
             var replacement = Path.Combine(root.FullName, "Replacement.mkv");
             File.WriteAllText(path, "original");
             File.WriteAllText(replacement, "replacement");
-            var original = WindowsFileOperations.Probe(path);
-            var replacementBeforeMove = WindowsFileOperations.Probe(replacement);
+            var original = Probe(path, useBasicIdentity);
+            var replacementBeforeMove = Probe(replacement, useBasicIdentity);
 
             File.Move(replacement, path, true);
-            var current = WindowsFileOperations.Probe(path);
+            var current = Probe(path, useBasicIdentity);
 
             Assert.AreEqual(VideoFileStatus.Present, current.Status);
             Assert.AreNotEqual(original.Identity, current.Identity);
@@ -66,5 +72,37 @@ public sealed class WindowsFileOperationsTests
 
         Assert.AreEqual(VideoFileStatus.Missing, result.Status);
         Assert.IsNull(result.Identity);
+    }
+
+    [TestMethod]
+    public void ProbeBasicIdentity_InvalidHandle_ReturnsUnavailableWithoutIdentity()
+    {
+        using var handle = new SafeFileHandle(nint.Zero, ownsHandle: false);
+
+        var result = WindowsFileOperations.ProbeBasicIdentity(handle);
+
+        Assert.AreEqual(VideoFileStatus.Unavailable, result.Status);
+        Assert.IsNull(result.Identity);
+    }
+
+    [TestMethod]
+    public void FileIdentity_DifferentFormatsWithSameNumbers_AreNotEqual()
+    {
+        var extended = new FileIdentity(7, 10, 0);
+        var basic = new FileIdentity(7, 10, 0, FileIdentityKind.Basic64);
+
+        Assert.AreNotEqual(extended, basic);
+    }
+
+    private static FileProbeResult Probe(string path, bool useBasicIdentity)
+    {
+        if (!useBasicIdentity) return WindowsFileOperations.Probe(path);
+
+        using var handle = File.OpenHandle(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        return WindowsFileOperations.ProbeBasicIdentity(handle);
     }
 }
