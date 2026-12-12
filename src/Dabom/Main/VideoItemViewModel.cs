@@ -36,12 +36,16 @@ public sealed class VideoItemViewModel : LibraryItemViewModel
     public double PosterOpacity => IsFileMissing ? 0.5 : 1.0;
     public bool HasImdbRating => _record.ImdbRating is not null;
     public bool HasRottenTomatoesRating => _record.RottenTomatoesRating is not null;
-    public bool HasRatings => HasImdbRating || HasRottenTomatoesRating;
+    public bool HasMetacriticRating => _record.MetacriticRating is not null;
+    public bool HasRatings => HasImdbRating || HasRottenTomatoesRating || HasMetacriticRating;
     public string ImdbRatingText => _record.ImdbRating?.ToString(
         "0.0",
         CultureInfo.InvariantCulture) ?? string.Empty;
     public string RottenTomatoesRatingText => _record.RottenTomatoesRating is int rating
         ? $"{rating.ToString(CultureInfo.InvariantCulture)}%"
+        : string.Empty;
+    public string MetacriticRatingText => _record.MetacriticRating is int rating
+        ? $"{rating.ToString(CultureInfo.InvariantCulture)}/100"
         : string.Empty;
     public string RatingsAutomationName => string.Join(
         ", ",
@@ -50,7 +54,8 @@ public sealed class VideoItemViewModel : LibraryItemViewModel
             HasImdbRating ? $"IMDb 평점 {ImdbRatingText}" : null,
             HasRottenTomatoesRating
                 ? $"Rotten Tomatoes 평점 {RottenTomatoesRatingText}"
-                : null
+                : null,
+            HasMetacriticRating ? $"Metacritic 평점 {MetacriticRatingText}" : null
         }.OfType<string>());
     private string BaseAutomationName => IsFileMissing
         ? $"{DisplayTitle}, 영상, 파일 없음"

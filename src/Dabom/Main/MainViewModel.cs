@@ -1201,10 +1201,12 @@ public sealed class MainViewModel : ViewModelBase
                 operation.ChangedFields = ChangedMetadataFields(editor.OriginalRecord, updated);
                 operation.RatingsChanged = editor.OriginalRecord.ImdbId != updated.ImdbId
                     || editor.OriginalRecord.ImdbRating != updated.ImdbRating
-                    || editor.OriginalRecord.RottenTomatoesRating != updated.RottenTomatoesRating;
+                    || editor.OriginalRecord.RottenTomatoesRating != updated.RottenTomatoesRating
+                    || editor.OriginalRecord.MetacriticRating != updated.MetacriticRating;
                 operation.ImdbId = updated.ImdbId;
                 operation.ImdbRating = updated.ImdbRating;
                 operation.RottenTomatoesRating = updated.RottenTomatoesRating;
+                operation.MetacriticRating = updated.MetacriticRating;
             }
             var records = new Dictionary<string, VideoRecord>(
                 _data.VideosByPath, StringComparer.OrdinalIgnoreCase)

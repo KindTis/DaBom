@@ -1158,7 +1158,7 @@
                                         <TextBlock Text="{Binding ImdbRatingText}" FontSize="11"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal"
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,12,0"
                                                 Visibility="{Binding HasRottenTomatoesRating, Converter={StaticResource BoolToVisibility}}">
                                         <Border Width="16" Height="16" Margin="0,0,5,0"
                                                 IsHitTestVisible="False">
@@ -1168,6 +1168,18 @@
                                             </Border.Background>
                                         </Border>
                                         <TextBlock Text="{Binding RottenTomatoesRatingText}" FontSize="11"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal"
+                                                Visibility="{Binding HasMetacriticRating, Converter={StaticResource BoolToVisibility}}">
+                                        <Border Width="16" Height="16" Margin="0,0,5,0"
+                                                IsHitTestVisible="False">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="Assets/Metacritic_M.png"
+                                                            Stretch="Uniform" />
+                                            </Border.Background>
+                                        </Border>
+                                        <TextBlock Text="{Binding MetacriticRatingText}" FontSize="11"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                 </StackPanel>

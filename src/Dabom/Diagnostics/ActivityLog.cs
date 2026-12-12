@@ -100,6 +100,7 @@ internal sealed class ActivityLog : IDisposable
                 Added = operation.Added, Missing = operation.Missing, Failed = operation.Failed,
                 ImdbRating = operation.ImdbRating is { } rating && double.IsFinite(rating) ? rating : null,
                 RottenTomatoesRating = operation.RottenTomatoesRating,
+                MetacriticRating = operation.MetacriticRating,
                 RatingsFailure = Defined(operation.RatingsFailure), MetadataFailure = Defined(operation.MetadataFailure),
                 ChangedFields = operation.ChangedFields?.Where(Enum.IsDefined).Distinct().ToArray(),
                 RatingsChanged = operation.RatingsChanged,
@@ -270,6 +271,7 @@ internal sealed class ActivityLog : IDisposable
         public int? Failed { get; init; }
         public double? ImdbRating { get; init; }
         public int? RottenTomatoesRating { get; init; }
+        public int? MetacriticRating { get; init; }
         public RatingsFailureKind? RatingsFailure { get; init; }
         public MetadataProviderFailureKind? MetadataFailure { get; init; }
         public MetadataField[]? ChangedFields { get; init; }
@@ -310,6 +312,7 @@ internal sealed class ActivityLog : IDisposable
         public int? Failed { get; set; }
         public double? ImdbRating { get; set; }
         public int? RottenTomatoesRating { get; set; }
+        public int? MetacriticRating { get; set; }
         public RatingsFailureKind? RatingsFailure { get; set; }
         public MetadataProviderFailureKind? MetadataFailure { get; set; }
         public MetadataField[]? ChangedFields { get; set; }

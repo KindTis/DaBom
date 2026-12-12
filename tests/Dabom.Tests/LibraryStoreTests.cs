@@ -125,6 +125,7 @@ public sealed class LibraryStoreTests
             Assert.IsNull(record.ImdbId);
             Assert.IsNull(record.ImdbRating);
             Assert.IsNull(record.RottenTomatoesRating);
+            Assert.IsNull(record.MetacriticRating);
             Assert.IsFalse(record.RatingsFetched);
             Assert.AreEqual(MetadataStatus.Matched, record.MetadataStatus);
         }

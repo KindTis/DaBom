@@ -131,6 +131,32 @@ public sealed class OmdbRatingsClientTests
         Assert.IsFalse(transient.ToString().Contains("secret-key", StringComparison.Ordinal));
     }
 
+    [DataTestMethod]
+    [DataRow("88/100", "N/A", 88)]
+    [DataRow("N/A", "70", 70)]
+    [DataRow("0/100", "81", 0)]
+    [DataRow("100/100", "N/A", 100)]
+    [DataRow("88/10", "101", null)]
+    [DataRow("101/100", "N/A", null)]
+    public async Task FetchAsync_ParsesMetacriticIndependently(
+        string listedScore, string metascore, int? expected)
+    {
+        using var http = new HttpClient(new RecordingHandler(_ => Json($$"""
+            {"Response":"True","imdbID":"tt1234567","imdbRating":"N/A",
+             "Ratings":[{"Source":"Metacritic","Value":"{{listedScore}}"}],"Metascore":"{{metascore}}"}
+            """)));
+        var client = new OmdbRatingsClient(http, () => "secret-key");
+
+        var result = await client.FetchAsync(
+            "secret-key", "tt1234567", CancellationToken.None);
+
+        Assert.IsTrue(result.Fetched);
+        Assert.AreEqual(expected, result.MetacriticRating);
+        Assert.AreEqual(expected.HasValue, result.HasRatings);
+        Assert.IsNull(result.ImdbRating);
+        Assert.IsNull(result.RottenTomatoesRating);
+    }
+
     [TestMethod]
     public async Task FetchAsync_RejectsInvalidImdbIdsBeforeRequest()
     {

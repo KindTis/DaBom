@@ -53,10 +53,10 @@ internal sealed class OmdbRatingsClient
                 operation.RatingsFailure = result.Failure;
                 operation.ImdbRating = result.ImdbRating;
                 operation.RottenTomatoesRating = result.RottenTomatoesRating;
+                operation.MetacriticRating = result.MetacriticRating;
             }
             operation?.Complete(!result.Fetched ? LogOutcome.Failed
-                : result.ImdbRating is null && result.RottenTomatoesRating is null
-                    ? LogOutcome.NoRatings : LogOutcome.Success);
+                : result.HasRatings ? LogOutcome.Success : LogOutcome.NoRatings);
             return result;
         }
         catch (Exception error)
@@ -172,7 +172,10 @@ internal sealed class OmdbRatingsClient
                 body.ImdbId,
                 ParseImdbRating(body.ImdbRating),
                 ParseRottenTomatoesRating(body.Ratings),
-                true);
+                true)
+            {
+                MetacriticRating = ParseMetacriticRating(body)
+            };
         }
     }
 
@@ -200,10 +203,7 @@ internal sealed class OmdbRatingsClient
     private static int? ParseRottenTomatoesRating(
         IReadOnlyList<OmdbRatingResponse>? ratings)
     {
-        var value = ratings?.FirstOrDefault(rating => string.Equals(
-            rating.Source,
-            "Rotten Tomatoes",
-            StringComparison.Ordinal))?.Value;
+        var value = FindRatingValue(ratings, "Rotten Tomatoes");
         return value is not null
             && value.EndsWith('%')
             && int.TryParse(
@@ -215,6 +215,26 @@ internal sealed class OmdbRatingsClient
                 ? rating
                 : null;
     }
+
+    private static int? ParseMetacriticRating(OmdbResponse response)
+    {
+        var value = FindRatingValue(response.Ratings, "Metacritic");
+        var listedScore = value is not null && value.EndsWith("/100", StringComparison.Ordinal)
+            ? ParseMetacriticScore(value[..^4])
+            : null;
+        return listedScore ?? ParseMetacriticScore(response.Metascore);
+    }
+
+    private static int? ParseMetacriticScore(string? value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var score)
+        && score is >= 0 and <= 100
+            ? score
+            : null;
+
+    private static string? FindRatingValue(
+        IReadOnlyList<OmdbRatingResponse>? ratings, string source) =>
+        ratings?.FirstOrDefault(rating =>
+            string.Equals(rating.Source, source, StringComparison.Ordinal))?.Value;
 
     private sealed record OmdbResponse
     {
@@ -232,6 +252,9 @@ internal sealed class OmdbRatingsClient
 
         [JsonPropertyName("Ratings")]
         public OmdbRatingResponse[]? Ratings { get; init; }
+
+        [JsonPropertyName("Metascore")]
+        public string? Metascore { get; init; }
     }
 
     private sealed record OmdbRatingResponse

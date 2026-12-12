@@ -287,6 +287,9 @@ public sealed class MetadataEditorViewModel : ViewModelBase
     public string RottenTomatoesRatingText => RatingsRecord.RottenTomatoesRating is int rating
         ? $"{rating.ToString(CultureInfo.InvariantCulture)}%"
         : "—";
+    public string MetacriticRatingText => RatingsRecord.MetacriticRating is int rating
+        ? $"{rating.ToString(CultureInfo.InvariantCulture)} / 100"
+        : "—";
     public bool CanRefreshRatings => _getRatings is not null && IsNotBusy
         && OmdbRatingsClient.IsValidImdbId(RatingsRecord.ImdbId);
     public string RefreshRatingsButtonText => _isRefreshingRatings ? "조회 중…" : "평점 다시 조회";
@@ -323,10 +326,10 @@ public sealed class MetadataEditorViewModel : ViewModelBase
                 operation.RatingsFailure = result.Failure;
                 operation.ImdbRating = result.ImdbRating;
                 operation.RottenTomatoesRating = result.RottenTomatoesRating;
+                operation.MetacriticRating = result.MetacriticRating;
             }
             operation?.Complete(!result.Fetched ? LogOutcome.Failed
-                : result.ImdbRating is null && result.RottenTomatoesRating is null
-                    ? LogOutcome.NoRatings : LogOutcome.Success);
+                : result.HasRatings ? LogOutcome.Success : LogOutcome.NoRatings);
             RaiseRatingsChanged();
             return result.Fetched;
         }
@@ -347,6 +350,7 @@ public sealed class MetadataEditorViewModel : ViewModelBase
     {
         Raise(nameof(ImdbRatingText));
         Raise(nameof(RottenTomatoesRatingText));
+        Raise(nameof(MetacriticRatingText));
         Raise(nameof(RatingsErrorText));
         Raise(nameof(CanRefreshRatings));
     }
@@ -801,6 +805,7 @@ public sealed class MetadataEditorViewModel : ViewModelBase
             ImdbId = RatingsRecord.ImdbId,
             ImdbRating = RatingsRecord.ImdbRating,
             RottenTomatoesRating = RatingsRecord.RottenTomatoesRating,
+            MetacriticRating = RatingsRecord.MetacriticRating,
             RatingsFetched = RatingsRecord.RatingsFetched,
             UserEditedFields = edited
         };

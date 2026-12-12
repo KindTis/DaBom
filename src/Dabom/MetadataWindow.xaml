@@ -422,13 +422,21 @@
                                            FontSize="16" FontWeight="SemiBold" Margin="0,3,0,0"
                                            AutomationProperties.Name="{Binding ImdbRatingText, StringFormat='IMDb 평점 {0}'}" />
                             </StackPanel>
-                            <StackPanel>
+                            <StackPanel Margin="0,0,20,0">
                                 <TextBlock Text="Rotten Tomatoes" FontSize="12"
                                            Foreground="{StaticResource MutedBrush}" />
                                 <TextBlock x:Name="RottenTomatoesRatingValue"
                                            Text="{Binding RottenTomatoesRatingText}"
                                            FontSize="16" FontWeight="SemiBold" Margin="0,3,0,0"
                                            AutomationProperties.Name="{Binding RottenTomatoesRatingText, StringFormat='Rotten Tomatoes 평점 {0}'}" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Metacritic" FontSize="12"
+                                           Foreground="{StaticResource MutedBrush}" />
+                                <TextBlock x:Name="MetacriticRatingValue"
+                                           Text="{Binding MetacriticRatingText}"
+                                           FontSize="16" FontWeight="SemiBold" Margin="0,3,0,0"
+                                           AutomationProperties.Name="{Binding MetacriticRatingText, StringFormat='Metacritic 평점 {0}'}" />
                             </StackPanel>
                         </WrapPanel>
                         <Button x:Name="RefreshRatingsButton" Content="{Binding RefreshRatingsButtonText}"

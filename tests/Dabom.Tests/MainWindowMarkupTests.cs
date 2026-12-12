@@ -711,6 +711,9 @@ public sealed class MainWindowMarkupTests
         StringAssert.Contains(
             videoTemplate,
             "Visibility=\"{Binding HasRottenTomatoesRating, Converter={StaticResource BoolToVisibility}}\"");
+        StringAssert.Contains(
+            videoTemplate,
+            "Visibility=\"{Binding HasMetacriticRating, Converter={StaticResource BoolToVisibility}}\"");
         Assert.IsTrue(
             videoTemplate.IndexOf("Assets/imdb.png", StringComparison.Ordinal)
             < videoTemplate.IndexOf("Assets/rotten_tomato.png", StringComparison.Ordinal));
@@ -726,9 +729,12 @@ public sealed class MainWindowMarkupTests
             "<Image Source=\"Assets/rotten_tomato.png\"", StringComparison.Ordinal));
         StringAssert.Contains(videoTemplate, "<ImageBrush ImageSource=\"Assets/imdb.png\"");
         StringAssert.Contains(videoTemplate, "<ImageBrush ImageSource=\"Assets/rotten_tomato.png\"");
+        StringAssert.Contains(videoTemplate, "<ImageBrush ImageSource=\"Assets/Metacritic_M.png\"");
+        StringAssert.Contains(videoTemplate, "Text=\"{Binding MetacriticRatingText}\"");
         Assert.IsFalse(seasonTemplate.Contains("HasRatings", StringComparison.Ordinal));
         Assert.IsFalse(seasonTemplate.Contains("HasImdbRating", StringComparison.Ordinal));
         Assert.IsFalse(seasonTemplate.Contains("HasRottenTomatoesRating", StringComparison.Ordinal));
+        Assert.IsFalse(seasonTemplate.Contains("HasMetacriticRating", StringComparison.Ordinal));
         Assert.IsFalse(seasonTemplate.Contains("Assets/imdb.png", StringComparison.Ordinal));
         Assert.IsFalse(seasonTemplate.Contains("Assets/rotten_tomato.png", StringComparison.Ordinal));
         StringAssert.Contains(
@@ -737,6 +743,9 @@ public sealed class MainWindowMarkupTests
         StringAssert.Contains(
             project,
             "<Resource Include=\"..\\..\\assets\\rotten_tomato.png\" Link=\"Assets\\rotten_tomato.png\" />");
+        StringAssert.Contains(
+            project,
+            "<Resource Include=\"..\\..\\assets\\Metacritic_M.png\" Link=\"Assets\\Metacritic_M.png\" />");
     }
 
     [TestMethod]

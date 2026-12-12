@@ -71,6 +71,7 @@ public sealed record VideoRecord
     public string? ImdbId { get; init; }
     public double? ImdbRating { get; init; }
     public int? RottenTomatoesRating { get; init; }
+    public int? MetacriticRating { get; init; }
     public bool RatingsFetched { get; init; }
     public string[] MediaTags { get; init; } = [];
     public bool MediaTagsFetched { get; init; }

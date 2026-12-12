@@ -311,7 +311,8 @@ public sealed class MetadataEnrichmentServiceTests
         [
             Json("""
                 {"Response":"True","imdbID":"tt1234567","imdbRating":"8.7",
-                 "Ratings":[{"Source":"Rotten Tomatoes","Value":"83%"}]}
+                 "Ratings":[{"Source":"Rotten Tomatoes","Value":"83%"},
+                            {"Source":"Metacritic","Value":"79/100"}]}
                 """),
             Json("""
                 {"Response":"True","imdbID":"tt1234567","imdbRating":"11.2",
@@ -338,10 +339,12 @@ public sealed class MetadataEnrichmentServiceTests
         Assert.AreEqual("tt1234567", valid.Record.ImdbId);
         Assert.AreEqual(8.7, valid.Record.ImdbRating);
         Assert.AreEqual(83, valid.Record.RottenTomatoesRating);
+        Assert.AreEqual(79, valid.Record.MetacriticRating);
         Assert.IsTrue(valid.Record.RatingsFetched);
         Assert.AreEqual(MetadataStatus.Matched, invalidValues.Record.MetadataStatus);
         Assert.IsNull(invalidValues.Record.ImdbRating);
         Assert.IsNull(invalidValues.Record.RottenTomatoesRating);
+        Assert.IsNull(invalidValues.Record.MetacriticRating);
         Assert.IsTrue(invalidValues.Record.RatingsFetched);
     }
 
@@ -453,6 +456,7 @@ public sealed class MetadataEnrichmentServiceTests
             ImdbId = "tt111",
             ImdbRating = 7.5,
             RottenTomatoesRating = 70,
+            MetacriticRating = 71,
             RatingsFetched = true
         };
         var updated = current with { Title = "새 메타데이터" };
@@ -472,14 +476,17 @@ public sealed class MetadataEnrichmentServiceTests
 
         Assert.AreEqual(7.5, sameIdFailure.ImdbRating);
         Assert.AreEqual(70, sameIdFailure.RottenTomatoesRating);
+        Assert.AreEqual(71, sameIdFailure.MetacriticRating);
         Assert.IsFalse(sameIdFailure.RatingsFetched);
         Assert.AreEqual("tt222", differentIdFailure.ImdbId);
         Assert.IsNull(differentIdFailure.ImdbRating);
         Assert.IsNull(differentIdFailure.RottenTomatoesRating);
+        Assert.IsNull(differentIdFailure.MetacriticRating);
         Assert.IsFalse(differentIdFailure.RatingsFetched);
         Assert.IsNull(noId.ImdbId);
         Assert.IsNull(noId.ImdbRating);
         Assert.IsNull(noId.RottenTomatoesRating);
+        Assert.IsNull(noId.MetacriticRating);
         Assert.IsTrue(noId.RatingsFetched);
     }
 

@@ -702,10 +702,10 @@ public sealed class MetadataEnrichmentService
                 operation.RatingsFailure = result?.Failure;
                 operation.ImdbRating = result?.ImdbRating;
                 operation.RottenTomatoesRating = result?.RottenTomatoesRating;
+                operation.MetacriticRating = result?.MetacriticRating;
             }
             operation?.Complete(result?.Fetched is not true ? LogOutcome.Failed
-                : result.ImdbRating is null && result.RottenTomatoesRating is null
-                    ? LogOutcome.NoRatings : LogOutcome.Success);
+                : result.HasRatings ? LogOutcome.Success : LogOutcome.NoRatings);
             return result;
         }
         catch (Exception error)
@@ -1123,6 +1123,7 @@ public sealed class MetadataEnrichmentService
                 ImdbId = result.ImdbId,
                 ImdbRating = result.ImdbRating,
                 RottenTomatoesRating = result.RottenTomatoesRating,
+                MetacriticRating = result.MetacriticRating,
                 RatingsFetched = true
             };
         }
@@ -1139,6 +1140,7 @@ public sealed class MetadataEnrichmentService
             RottenTomatoesRating = sameId
                 ? current.RottenTomatoesRating
                 : null,
+            MetacriticRating = sameId ? current.MetacriticRating : null,
             RatingsFetched = false
         };
     }

@@ -53,7 +53,14 @@ public sealed record RatingsLookupResult(
     double? ImdbRating,
     int? RottenTomatoesRating,
     bool Fetched,
-    RatingsFailureKind? Failure = null);
+    RatingsFailureKind? Failure = null)
+{
+    public int? MetacriticRating { get; init; }
+
+    internal bool HasRatings => ImdbRating is not null
+        || RottenTomatoesRating is not null
+        || MetacriticRating is not null;
+}
 
 public sealed record MetadataProviderIssue(
     MetadataProviderFailureKind Kind,

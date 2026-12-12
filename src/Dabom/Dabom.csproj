@@ -18,6 +18,7 @@
     <Resource Include="Assets\TmdbLogo.png" />
     <Resource Include="..\..\assets\imdb.png" Link="Assets\imdb.png" />
     <Resource Include="..\..\assets\rotten_tomato.png" Link="Assets\rotten_tomato.png" />
+    <Resource Include="..\..\assets\Metacritic_M.png" Link="Assets\Metacritic_M.png" />
   </ItemGroup>
 
 </Project>

@@ -925,18 +925,20 @@ public sealed class MainViewModelTests
                 {
                     Title = "영화",
                     ImdbRating = 8.7,
-                    RottenTomatoesRating = 83
+                    RottenTomatoesRating = 83,
+                    MetacriticRating = 79
                 },
                 new LibraryStore(root.FullName));
 
             Assert.IsTrue(item.HasRatings);
             Assert.AreEqual("8.7", item.ImdbRatingText);
             Assert.AreEqual("83%", item.RottenTomatoesRatingText);
+            Assert.AreEqual("79/100", item.MetacriticRatingText);
             Assert.AreEqual(
-                "IMDb 평점 8.7, Rotten Tomatoes 평점 83%",
+                "IMDb 평점 8.7, Rotten Tomatoes 평점 83%, Metacritic 평점 79/100",
                 item.RatingsAutomationName);
             Assert.AreEqual(
-                "영화, 영상, IMDb 평점 8.7, Rotten Tomatoes 평점 83%",
+                "영화, 영상, IMDb 평점 8.7, Rotten Tomatoes 평점 83%, Metacritic 평점 79/100",
                 item.AutomationName);
         }
         finally
@@ -3156,8 +3158,8 @@ public sealed class MainViewModelTests
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent("""
-                            {"Response":"True","imdbID":"tt1234567","imdbRating":"8.7",
-                             "Ratings":[{"Source":"Rotten Tomatoes","Value":"83%"}]}
+                            {"Response":"True","imdbID":"tt1234567","imdbRating":"N/A",
+                             "Ratings":[{"Source":"Metacritic","Value":"88/100"}],"Metascore":"88"}
                             """)
                     };
                 }));
@@ -3175,14 +3177,20 @@ public sealed class MainViewModelTests
                 Assert.IsTrue(await editor.RefreshRatingsAsync());
                 Assert.AreEqual("편집 중인 제목", editor.Title);
                 Assert.AreEqual("수정된 감독", editor.Director);
+                Assert.AreEqual("88 / 100", editor.MetacriticRatingText);
+                Assert.AreEqual("—", editor.RottenTomatoesRatingText);
                 Assert.AreEqual(7.5, vm.SelectedVideo.Record.ImdbRating);
+                Assert.IsNull(vm.SelectedVideo.Record.MetacriticRating);
                 Assert.IsTrue(await editor.SaveAsync());
                 var saved = (await store.LoadAsync(CancellationToken.None)).VideosByPath[path];
                 Assert.AreEqual("편집 중인 제목", saved.Title);
-                Assert.AreEqual(8.7, saved.ImdbRating);
-                Assert.AreEqual(83, saved.RottenTomatoesRating);
+                Assert.IsNull(saved.ImdbRating);
+                Assert.IsNull(saved.RottenTomatoesRating);
+                Assert.AreEqual(88, saved.MetacriticRating);
                 Assert.IsTrue(saved.UserEditedFields.Contains(MetadataField.Director));
-                Assert.AreEqual(8.7, vm.SelectedVideo.Record.ImdbRating);
+                Assert.IsTrue(vm.SelectedVideo.HasRatings);
+                Assert.IsTrue(vm.SelectedVideo.HasMetacriticRating);
+                Assert.AreEqual("88/100", vm.SelectedVideo.MetacriticRatingText);
             }
             finally { root.Delete(true); }
         });

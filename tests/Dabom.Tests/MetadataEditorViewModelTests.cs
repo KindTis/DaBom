@@ -33,6 +33,7 @@ public sealed class MetadataEditorViewModelTests
 
         Assert.AreEqual(imdbText, editor.ImdbRatingText);
         Assert.AreEqual(rottenText, editor.RottenTomatoesRatingText);
+        Assert.AreEqual("—", editor.MetacriticRatingText);
         Assert.IsNull(editor.RatingsErrorText);
     }
 
@@ -66,21 +67,24 @@ public sealed class MetadataEditorViewModelTests
         Assert.IsTrue(editor.IsLookupInProgress);
         details.SetResult(MovieDetails("같은 작품", "1") with
         {
-            ImdbId = "tt111", Ratings = new("tt111", 8.2, 91, true)
+            ImdbId = "tt111", Ratings = new("tt111", 8.2, 91, true) { MetacriticRating = 79 }
         });
         Assert.IsTrue(await selecting);
 
         Assert.AreEqual("8.2 / 10", editor.ImdbRatingText);
         Assert.AreEqual("91%", editor.RottenTomatoesRatingText);
+        Assert.AreEqual("79 / 100", editor.MetacriticRatingText);
         Assert.IsNull(editor.RatingsErrorText);
         Assert.IsTrue(changed.Contains(nameof(editor.ImdbRatingText)));
         Assert.IsTrue(changed.Contains(nameof(editor.RottenTomatoesRatingText)));
+        Assert.IsTrue(changed.Contains(nameof(editor.MetacriticRatingText)));
         Assert.IsTrue(changed.Contains(nameof(editor.RatingsErrorText)));
         Assert.IsNull(saved);
         Assert.AreEqual(7.5, original.ImdbRating);
         Assert.IsTrue(await editor.SaveAsync());
         Assert.AreEqual(8.2, saved!.ImdbRating);
         Assert.AreEqual(91, saved.RottenTomatoesRating);
+        Assert.AreEqual(79, saved.MetacriticRating);
         Assert.IsTrue(saved.RatingsFetched);
     }
 
